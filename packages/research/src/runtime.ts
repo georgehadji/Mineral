@@ -213,6 +213,11 @@ export function citationFault(claim: ModuleOutput['claims'][number]): string | n
   // An honest non-answer is allowed, and is the point of having UNKNOWN.
   if (claim.status === 'UNKNOWN') return null;
   if (claim.evidence.length === 0) return `is ${claim.status} with no evidence`;
+  // An inference may weigh evidence against itself. A claim that says what the
+  // evidence shows has to have some that shows it.
+  if (claim.status === 'DERIVED' && !claim.evidence.some((ref) => ref.role === 'supports')) {
+    return 'is DERIVED with no supporting evidence';
+  }
 
   for (const ref of claim.evidence) {
     const targets = [ref.chunk_id, ref.fact_version_id].filter((t) => t !== null && t !== '');

@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest';
+import { factQuantities, quotedQuantities, statedQuantities, supports } from './quantity.ts';
+
+const brief = (text: string) =>
+  statedQuantities(text).map(({ value, kind, unit, direction }) => [value, kind, unit, direction]);
+
+const holds = (statement: string, quote: string) =>
+  statedQuantities(statement).every((stated) =>
+    quotedQuantities(quote).some((cited) => supports(stated, cited) !== 'no'),
+  );
+
+describe('reading quantities', () => {
+  it.each([
+    ['a loss of $55.96 million', [[55_960_000, 'money', '$', 'negative']]],
+    ['operating cash flow of -$22.4m', [[22_400_000, 'money', '$', 'negative']]],
+    ['US$1.2 billion of debt', [[1_200_000_000, 'money', 'USD', 'unstated']]],
+    ['CAD 5 million', [[5_000_000, 'money', 'CAD', 'unstated']]],
+    ['$648.6-$657.0 million', [[648_600_000, 'money', '$', 'unstated'], [657_000_000, 'money', '$', 'unstated']]],
+    ['between 10 and 20%', [[10, 'percent', null, 'unstated'], [20, 'percent', null, 'unstated']]],
+    ['rose 25 basis points', [[0.25, 'percent', null, 'positive']]],
+    ['trades at 3.2x sales', [[3.2, 'multiple', null, 'unstated']]],
+    ['4 million clean tons', [[4_000_000, 'mass', 'ton', 'unstated']]],
+    ['three customers (34%)', [[34, 'percent', null, 'unstated']]],
+    ['2,024 tonnes', [[2024, 'mass', 't', 'unstated']]],
+    ['revenue in 2024, 2023 and fiscal 2024-25', []],
+    ['from 2024 to 5 million tons', [[5_000_000, 'mass', 'ton', 'unstated']]],
+    ['on June 30, in Q3, per the 10-K', []],
+  ])('%s', (text, expected) => {
+    expect(brief(text)).toEqual(expected);
+  });
+
+  it('reads brackets round digits as an accountant does', () => {
+    expect(quotedQuantities('Net loss $ (65,424)')[0]).toMatchObject({ value: 65424, direction: 'negative' });
+    expect(quotedQuantities('sales ($65,424 thousand)')[0]).toMatchObject({ direction: 'unstated' });
+  });
+});
+
+describe('comparing quantities', () => {
+  it.each([
+    ['Net loss was $5 million.', 'net loss increased to $5.0 million'],
+    ['Net loss grew 12%.', 'net loss increased by 12%'],
+    ['It has 3 mines and 1,200 employees.', 'three active mines and 1,200 employees'],
+    ['Net debt is 1.5x EBITDA.', 'a net debt ratio of 1.5'],
+    ['Output was 100 tonnes.', 'produced 220,462 pounds'],
+    ['About $0.45 per pound.', 'a price of $0.45 per pound'],
+  ])('%s <- %s', (statement, quote) => {
+    expect(holds(statement, quote)).toBe(true);
+  });
+
+  it.each([
+    ['Net income was $5 million.', 'a net loss of $5 million'],
+    ['Produced 45 tons.', 'produced 45,455 tons'],
+    ['It has 34 customers.', 'one customer was 34% of revenue'],
+    ['Output was 100 tonnes.', 'produced 100 pounds'],
+    ['Capacity is 4.04 million tons.', 'capacity is approximately four million tons'],
+  ])('%s </- %s', (statement, quote) => {
+    expect(holds(statement, quote)).toBe(false);
+  });
+
+  it('never converts a currency', () => {
+    const [stated] = statedQuantities('Revenue was US$5 million');
+    expect(supports(stated!, factQuantities('5000000', 'CAD', 'CAD')[0]!)).toBe('no');
+    expect(supports(stated!, factQuantities('5000000', 'USD', 'USD')[0]!)).toBe('supported');
+  });
+});

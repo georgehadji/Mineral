@@ -59,8 +59,8 @@ export {
   IMPLEMENTATIONS_BY_CODE,
   MODULE_IMPLEMENTATIONS,
 } from './implementations.ts';
+export { statedQuantities, supports, type Quantity } from './quantity.ts';
 export {
-  numbersIn,
   quoteIsContained,
   verifyClaims,
   type CheckResult,

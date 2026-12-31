@@ -152,7 +152,7 @@ function renderUpstream(context: ResearchContext): string {
     if (claims.length === 0) continue;
     parts.push(
       `From ${code}:\n` +
-        claims.map((claim) => `- (${claim.status}) ${claim.statement}`).join('\n'),
+        claims.map((claim) => `- [claim_key: ${claim.claimKey}] (${claim.status}) ${claim.statement}`).join('\n'),
     );
   }
   return parts.length === 0 ? 'No upstream findings.' : parts.join('\n\n');

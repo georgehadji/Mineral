@@ -29,7 +29,12 @@ export interface ContextFact {
   label: string;
   value: string;
   unit: string | null;
+  /** What it covers: both ends for a flow, `asOfDate` alone for a balance. */
+  periodStart: string | null;
   periodEnd: string | null;
+  asOfDate: string | null;
+  /** What sets it apart from another figure of the same name and period. */
+  qualifiers: Record<string, string>;
 }
 
 /** An upstream claim, carried with its status (report F.2). */
@@ -301,5 +306,7 @@ export interface ModuleImpl {
   code: string;
   /** Present for modules that call the gateway; registered as a prompt version. */
   prompt?: PromptSpec;
+  /** What to look for in the filings, as the starts of words. See selection.ts. */
+  topics?: readonly string[];
   run(context: ResearchContext, ask: Ask): Promise<ModuleOutput>;
 }

@@ -90,7 +90,10 @@ interface RevisionRow {
   label: string;
   value: string;
   unit: string | null;
+  period_start: string | null;
   period_end: string | null;
+  as_of_date: string | null;
+  qualifiers: Record<string, string>;
   calculated: boolean;
 }
 
@@ -105,7 +108,7 @@ async function loadFacts(
     `select fv.id, fv.fact_id, fd.code, fd.name as label,
             coalesce(fv.numeric_value::text, fv.text_value, fv.boolean_value::text,
                      fv.date_value::text, fv.json_value::text) as value,
-            fv.unit, f.period_end::text,
+            fv.unit, f.period_start::text, f.period_end::text, f.as_of_date::text, f.qualifiers,
             fv.extraction_method = 'calculated' as calculated
        from evidence.facts f
        join evidence.fact_versions fv on fv.fact_id = f.id
@@ -132,7 +135,10 @@ async function loadFacts(
       label: row.label,
       value: row.value,
       unit: row.unit,
+      periodStart: row.period_start,
       periodEnd: row.period_end,
+      asOfDate: row.as_of_date,
+      qualifiers: row.qualifiers,
     })),
     undated: undated[0]!.facts,
   };

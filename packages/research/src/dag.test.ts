@@ -15,7 +15,7 @@ const registryOf = (decls: ModuleDecl[]): ReadonlyMap<string, ModuleDecl> =>
 
 const recipeOf = (codes: string[]): Recipe => ({
   ...recipe,
-  modules: codes.map((code) => ({ code, version: '1.0.0' })),
+  modules: codes.map((code) => ({ code, version: MODULES_BY_CODE.get(code)?.version ?? '1.0.0' })),
 });
 
 describe('company-deep-research recipe', () => {

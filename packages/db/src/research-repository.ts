@@ -11,6 +11,7 @@ import {
   citationFault,
   quoteIsContained,
   refuseRun,
+  narrow,
   type ContextChunk,
   type ContextFact,
   type ModuleImpl,
@@ -713,16 +714,15 @@ async function runModule(
   if (!moduleDefinitionId) throw new ResearchRunError(`module ${code} is not registered`);
   const promptVersionId = await ensurePromptVersion(pool, moduleDefinitionId, impl);
 
-  const context = contextFor(
-    params.snapshot,
-    params.subject,
-    params.asOfDate,
-    decl.requires,
-    params.outputs,
+  const context = narrow(
+    impl,
+    contextFor(params.snapshot, params.subject, params.asOfDate, decl.requires, params.outputs),
   );
   // Ids only: the module run records what was given, not a copy of it.
   const contextManifest = {
     chunkIds: context.chunks.map((c) => c.chunkId),
+    /** Chunks in the snapshot that this module was not shown. */
+    chunksLeftOut: params.snapshot.chunks.length - context.chunks.length,
     factVersionIds: context.facts.map((f) => f.factVersionId),
     upstream: Object.keys(context.upstream),
   };

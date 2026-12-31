@@ -1,4 +1,5 @@
 import { ASSUMPTION_BANDS } from './decision.ts';
+import { MODULES_BY_CODE } from './modules.ts';
 import { RecipeSchema, type Recipe } from './recipe.ts';
 import {
   FACILITY_STATUSES,
@@ -6,11 +7,13 @@ import {
   validateOutput,
   type Ask,
   type ContextChunk,
+  type ContextFact,
   type EvidenceRef,
   type ModuleImpl,
   type ModuleOutput,
   type ResearchContext,
 } from './runtime.ts';
+import { selectChunks } from './selection.ts';
 import { quoteIsContained } from './verification.ts';
 
 /**
@@ -39,23 +42,20 @@ const CITATION_RULES = [
 ].join('\n');
 
 /** Keeps a prompt bounded without a retrieval index. */
-// ponytail: whole-snapshot prompt with a char cap, swap in pgvector retrieval
-// when a filing set stops fitting (report defers retrieval until measured need).
 const MAX_CHUNK_CHARS = 4000;
-const MAX_CHUNKS = 40;
 
 /**
- * What a module is shown, in the order it is shown. Rendering and resolution
- * both go through this, because a citation handle is a position in these lists
- * and two places computing that position separately is one refactor away from
- * citing the wrong chunk silently.
+ * The part of a run's context one module reads. The runner narrows before it
+ * calls the module and records what came out, so a citation handle is simply a
+ * position in the context the module was given: nothing downstream selects
+ * again, and nothing can select differently.
  */
-function citable(context: ResearchContext) {
-  return { chunks: context.chunks.slice(0, MAX_CHUNKS), facts: context.facts };
+export function narrow(impl: ModuleImpl, context: ResearchContext): ResearchContext {
+  return { ...context, chunks: selectChunks(context.chunks, impl.topics ?? []) };
 }
 
 function renderChunks(context: ResearchContext): string {
-  const { chunks } = citable(context);
+  const { chunks } = context;
   if (chunks.length === 0) return 'No document text in this snapshot.';
   return chunks
     .map(
@@ -67,14 +67,38 @@ function renderChunks(context: ResearchContext): string {
     .join('\n\n');
 }
 
+/** Days in an average month, to name a length a filer's 52-week year has too. */
+const MONTH = 30.4375;
+
+/**
+ * What a figure covers, as dates and a length. Never a fiscal-year label: a
+ * year and its last quarter end on the same day, and "2025" says neither which
+ * of them this is nor whose year it was (docs/domain/time.md).
+ */
+export function renderPeriod(
+  fact: Pick<ContextFact, 'periodStart' | 'periodEnd' | 'asOfDate'>,
+): string {
+  if (fact.periodStart && fact.periodEnd) {
+    const days = (Date.parse(fact.periodEnd) - Date.parse(fact.periodStart)) / 86_400_000 + 1;
+    const months = Math.round(days / MONTH);
+    const length = months >= 1 ? `${months} month${months === 1 ? '' : 's'}` : `${days} days`;
+    return `${fact.periodStart} to ${fact.periodEnd} (${length})`;
+  }
+  if (fact.asOfDate) return `as of ${fact.asOfDate}`;
+  return fact.periodEnd ? `period ending ${fact.periodEnd}, length not recorded` : 'undated';
+}
+
 function renderFacts(context: ResearchContext): string {
-  const { facts } = citable(context);
+  const { facts } = context;
   if (facts.length === 0) return 'No promoted figures in this snapshot.';
   return facts
     .map(
       (fact, index) =>
         `[figure ${index + 1}] ${fact.label} (${fact.code}) = ${fact.value}` +
-        `${fact.unit ? ` ${fact.unit}` : ''}${fact.periodEnd ? ` as of ${fact.periodEnd}` : ''}`,
+        `${fact.unit ? ` ${fact.unit}` : ''}, ${renderPeriod(fact)}` +
+        Object.entries(fact.qualifiers)
+          .map(([name, value]) => `, ${name.replaceAll('_', ' ')}: ${value}`)
+          .join(''),
     )
     .join('\n');
 }
@@ -118,7 +142,7 @@ function repoint(chunks: readonly ContextChunk[], ref: EvidenceRef): EvidenceRef
 }
 
 function resolveHandles(context: ResearchContext, output: ModuleOutput): ModuleOutput {
-  const { chunks, facts } = citable(context);
+  const { chunks, facts } = context;
   const chunkIds = new Set(chunks.map((chunk) => chunk.chunkId));
   const factIds = new Set(facts.map((fact) => fact.factVersionId));
 
@@ -197,8 +221,13 @@ const entityResolution: ModuleImpl = {
 
 const companyProfile: ModuleImpl = {
   code: 'company_profile',
+  topics: [
+    'overview', 'business', 'headquarter', 'incorporated', 'our operations', 'operate',
+    'produce', 'products', 'subsidiar', 'segment', 'mine', 'facility', 'employees',
+    'customers',
+  ],
   prompt: {
-    version: '1.1.0',
+    version: '1.2.0',
     system:
       'You read company filings and state what the company is, from the filings alone.\n\n' +
       CITATION_RULES,
@@ -226,8 +255,12 @@ const companyProfile: ModuleImpl = {
  */
 const businessModel: ModuleImpl = {
   code: 'business_model',
+  topics: [
+    'revenue', 'customer', 'sales', 'offtake', 'supply agreement', 'contract', 'pricing',
+    'price', 'royalt', 'concentration', 'product', 'segment', 'distribut', 'tolling',
+  ],
   prompt: {
-    version: '1.1.0',
+    version: '1.2.0',
     system:
       'You describe how a company actually earns money: what it sells, to whom, on what terms, ' +
       'and what the revenue depends on.\n\n' +
@@ -251,8 +284,13 @@ const businessModel: ModuleImpl = {
 
 const commodityExposure: ModuleImpl = {
   code: 'commodity_exposure',
+  topics: [
+    'commodity', 'price', 'NdPr', 'neodymium', 'rare earth', 'oxide', 'concentrate', 'uranium',
+    'coal', 'lithium', 'niobium', 'scandium', 'volatil', 'input cost', 'reagent', 'hedg',
+    'market price',
+  ],
   prompt: {
-    version: '1.1.0',
+    version: '1.2.0',
     system:
       'You identify which commodities a company is economically exposed to, and how, from ' +
       'filings alone.\n\n' +
@@ -276,8 +314,13 @@ const commodityExposure: ModuleImpl = {
 
 const financialQuality: ModuleImpl = {
   code: 'financial_quality',
+  topics: [
+    'revenue', 'gross', 'margin', 'cost of sales', 'operating cash flow', 'net loss',
+    'net income', 'liquidity', 'capital expenditure', 'impairment', 'inventor', 'receivable',
+    'going concern', 'compared to',
+  ],
   prompt: {
-    version: '1.1.0',
+    version: '1.2.0',
     system:
       'You judge the quality of a company\'s reported financials: durability of revenue, margin ' +
       'behaviour, cash conversion, balance-sheet strength.\n\n' +
@@ -308,8 +351,13 @@ const financialQuality: ModuleImpl = {
  */
 const capitalStructure: ModuleImpl = {
   code: 'capital_structure',
+  topics: [
+    'debt', 'notes', 'convertible', 'matur', 'covenant', 'interest rate', 'credit facility',
+    'loan', 'indenture', 'equity', 'offering', 'at-the-market', 'dilut', 'warrant',
+    'preferred stock', 'liquidity', 'cash and cash equivalents', 'repurchase',
+  ],
   prompt: {
-    version: '1.1.0',
+    version: '1.2.0',
     system:
       'You describe how a company is funded: debt, equity, maturities, covenants, dilution, and ' +
       'what its cost of capital is driven by.\n\n' +
@@ -344,8 +392,13 @@ const ASSUMPTION_MENU = Object.entries(ASSUMPTION_BANDS)
  */
 const valuationAssumptions: ModuleImpl = {
   code: 'valuation_assumptions',
+  topics: [
+    'growth', 'guidance', 'outlook', 'interest rate', 'discount rate', 'cost of capital',
+    'weighted average', 'long-term', 'capacity', 'price', 'inflation', 'capital expenditure',
+    'cash flow', 'tax', 'useful life', 'mine life',
+  ],
   prompt: {
-    version: '1.1.0',
+    version: '1.2.0',
     system:
       'You propose the inputs a discounted cash flow model for this company should use. You do ' +
       'not value the company and you do not compute anything: a deterministic engine does that ' +
@@ -385,8 +438,12 @@ const valuationAssumptions: ModuleImpl = {
 
 const industryPosition: ModuleImpl = {
   code: 'industry_position',
+  topics: [
+    'industry', 'market', 'global', 'demand', 'supply', 'market share', 'largest', 'only',
+    'leading', 'compet', 'China', 'production capacity', 'rare earth', 'critical mineral',
+  ],
   prompt: {
-    version: '1.1.0',
+    version: '1.2.0',
     system:
       'You place a company within its industry: what the industry is, how it is structured, and ' +
       'where in it this company sits.\n\n' +
@@ -416,9 +473,14 @@ const industryPosition: ModuleImpl = {
  */
 const supplyChainPosition: ModuleImpl = {
   code: 'supply_chain_position',
+  topics: [
+    'mine', 'mining', 'concentrat', 'separat', 'refin', 'metal', 'alloy', 'magnet', 'recycl',
+    'feedstock', 'supplier', 'offtake', 'facility', 'plant', 'process', 'downstream',
+    'upstream',
+  ],
   prompt: {
     // 1.1.0 adds the facilities array. The claims it asks for are unchanged.
-    version: '1.2.0',
+    version: '1.3.0',
     system:
       'You locate a company in a physical supply chain: which stages it occupies, what it takes ' +
       'in, what it puts out, and who it depends on either side.\n\n' +
@@ -453,8 +515,13 @@ const supplyChainPosition: ModuleImpl = {
 
 const projectPipeline: ModuleImpl = {
   code: 'project_pipeline',
+  topics: [
+    'project', 'construction', 'commission', 'expansion', 'capital expenditure', 'feasibility',
+    'permit', 'timeline', 'expected to', 'complet', 'ramp', 'capacity', 'schedule', 'facility',
+    'budget',
+  ],
   prompt: {
-    version: '1.1.0',
+    version: '1.2.0',
     system:
       'You record what a company is building: projects, facilities, expansions, their stage and ' +
       'their stated timing.\n\n' +
@@ -481,8 +548,13 @@ const projectPipeline: ModuleImpl = {
 
 const management: ModuleImpl = {
   code: 'management',
+  topics: [
+    'chief executive', 'chief financial', 'officer', 'director', 'board', 'compensation',
+    'incentive', 'stock award', 'governance', 'insider', 'related party', 'ownership',
+    'internal control', 'appointed', 'resign',
+  ],
   prompt: {
-    version: '1.1.0',
+    version: '1.2.0',
     system:
       'You assess management and governance from the record: who runs the company, what they ' +
       'said they would do, and what the filings show they did.\n\n' +
@@ -509,8 +581,13 @@ const management: ModuleImpl = {
 
 const competitiveLandscape: ModuleImpl = {
   code: 'competitive_landscape',
+  topics: [
+    'compet', 'barrier', 'China', 'Chinese', 'producers', 'substitut', 'alternative',
+    'market share', 'patent', 'proprietary', 'low-cost', 'advantage', 'new entrants',
+    'pricing pressure',
+  ],
   prompt: {
-    version: '1.1.0',
+    version: '1.2.0',
     system:
       'You identify who a company competes with and on what, from filings alone.\n\n' +
       CITATION_RULES +
@@ -536,8 +613,13 @@ const competitiveLandscape: ModuleImpl = {
 
 const risksModule: ModuleImpl = {
   code: 'risks',
+  topics: [
+    'risk', 'adverse', 'could', 'uncertain', 'depend', 'litigation', 'regulat', 'tariff',
+    'permit', 'environmental', 'geopolitical', 'volatil', 'fail', 'delay', 'going concern',
+    'cybersecurity',
+  ],
   prompt: {
-    version: '1.1.0',
+    version: '1.2.0',
     system:
       'You state what could go wrong for this company, and how you would know it was ' +
       'happening.\n\n' +
@@ -564,8 +646,13 @@ const risksModule: ModuleImpl = {
 
 const catalysts: ModuleImpl = {
   code: 'catalysts',
+  topics: [
+    'expected', 'anticipate', 'by the end of', 'quarter', 'target', 'milestone', 'commission',
+    'agreement', 'approval', 'decision', 'offtake', 'expansion', 'subsequent event', 'matur',
+    'award', 'deadline',
+  ],
   prompt: {
-    version: '1.1.0',
+    version: '1.2.0',
     system:
       'You identify dated, checkable events that would change what this company is worth.\n\n' +
       CITATION_RULES +
@@ -600,8 +687,13 @@ const catalysts: ModuleImpl = {
  */
 const bearCase: ModuleImpl = {
   code: 'bear_case',
+  topics: [
+    'risk', 'adverse', 'decline', 'decrease', 'net loss', 'impairment', 'dilut', 'debt',
+    'depend', 'concentration', 'delay', 'compet', 'substitut', 'litigation', 'going concern',
+    'price',
+  ],
   prompt: {
-    version: '1.1.0',
+    version: '1.2.0',
     system:
       'You argue the case against this company. Everything below was written by modules trying ' +
       'to describe it fairly; your job is to find where that description is weakest and say so ' +
@@ -675,17 +767,21 @@ const CORE_MODULE_CODES = [
   'valuation_assumptions',
 ];
 
+/** The version a recipe asks for is the one the registry has: this code's own. */
+const atRegisteredVersion = (code: string) => ({ code, version: MODULES_BY_CODE.get(code)!.version });
+
 /**
  * The phase J.6 recipe, extended in J.8 with the two modules that reach the
  * decision layer. Preconditions stop a run on empty evidence (I.23).
  */
 export const CORE_RECIPE: Recipe = RecipeSchema.parse({
   id: 'company-core',
-  version: '1.0.0',
+  // 1.1.0: modules read passages chosen for their topic, and dated figures.
+  version: '1.1.0',
   subject: 'company',
   depth: 'quick',
   preconditions: ['evidence_ingested'],
-  modules: CORE_MODULE_CODES.map((code) => ({ code, version: '1.0.0' })),
+  modules: CORE_MODULE_CODES.map(atRegisteredVersion),
 });
 
 /**
@@ -704,11 +800,11 @@ export const CORE_RECIPE: Recipe = RecipeSchema.parse({
  */
 export const DEEP_RECIPE: Recipe = RecipeSchema.parse({
   id: 'company-deep-research',
-  version: '1.0.0',
+  version: '1.1.0',
   subject: 'company',
   depth: 'standard',
   preconditions: ['evidence_ingested'],
-  modules: MODULE_IMPLEMENTATIONS.map((impl) => ({ code: impl.code, version: '1.0.0' })),
+  modules: MODULE_IMPLEMENTATIONS.map((impl) => atRegisteredVersion(impl.code)),
 });
 
 export const IMPLEMENTATIONS_BY_CODE: ReadonlyMap<string, ModuleImpl> = new Map(

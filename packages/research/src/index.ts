@@ -58,6 +58,7 @@ export {
   DEEP_RECIPE,
   IMPLEMENTATIONS_BY_CODE,
   MODULE_IMPLEMENTATIONS,
+  narrow,
 } from './implementations.ts';
 export { statedQuantities, supports, type Quantity } from './quantity.ts';
 export {

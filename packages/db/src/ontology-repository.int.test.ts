@@ -21,7 +21,7 @@ import {
   stages,
   supplyChain,
 } from './ontology-repository.ts';
-import type { CalcFn } from './decision-repository.ts';
+import type { CalcFn } from './calc-client.ts';
 
 const url = process.env.DATABASE_URL;
 

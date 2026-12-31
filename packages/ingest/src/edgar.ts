@@ -125,6 +125,8 @@ export async function fetchEdgar(
   }
   const response = await fetch(url, {
     headers: { 'user-agent': userAgent, accept: '*/*', 'accept-encoding': 'gzip, deflate' },
+    // A company-facts file runs to tens of megabytes; a stalled socket never ends.
+    signal: AbortSignal.timeout(120_000),
   });
   if (!response.ok) {
     const hint =

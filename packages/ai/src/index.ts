@@ -17,7 +17,7 @@ export {
   prepareCall,
   sendCall,
   sha256,
-  ProviderRefusal,
+  NotChargedError,
   ROUTING,
   TASK_TIERS,
   TEMPERATURE,

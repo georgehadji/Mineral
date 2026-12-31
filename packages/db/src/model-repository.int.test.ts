@@ -205,4 +205,39 @@ describe.skipIf(!url)('the model gateway', () => {
   it('refuses to make a live call when only a cached answer is acceptable', async () => {
     await expect(ask({ user: `Never asked before ${run}.`, cacheOnly: true })).rejects.toThrow(/no cached response/);
   });
+
+  it('does not keep an answer its caller refuses, so asking again can succeed', async () => {
+    const user = `Refused question ${run}.`;
+    const accept = (value: { revenue: number }) => {
+      if (value.revenue > 0) throw new Error('revenue is not plausible');
+    };
+    const before = calls;
+    await expect(ask({ user, accept })).rejects.toThrow(/not plausible/);
+    // The provider was paid, and the log says so.
+    const { rows } = await pool.query<{ status: string; cost: number }>(
+      `select status, cost_usd::float8 as cost from research.model_runs
+        where model = $1 order by created_at desc limit 1`,
+      [model],
+    );
+    expect(rows[0]).toEqual({ status: 'failed', cost: 0.000105 });
+
+    const second = await ask({ user });
+    expect(second.cached).toBe(false);
+    expect(calls).toBe(before + 2);
+  });
+
+  it('drops a stored answer that no longer passes and asks afresh', async () => {
+    const user = `Stored before it was checked ${run}.`;
+    await ask({ user });
+    const before = calls;
+    let seen = 0;
+    const accept = () => {
+      seen += 1;
+      if (seen === 1) throw new Error('refused');
+    };
+    const result = await ask({ user, accept });
+    expect(result.cached).toBe(false);
+    expect(calls).toBe(before + 1);
+    expect((await ask({ user })).cached).toBe(true);
+  });
 });

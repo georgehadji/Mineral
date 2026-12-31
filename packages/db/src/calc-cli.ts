@@ -1,5 +1,6 @@
 // Node's type stripper does not rewrite specifiers, so relative imports carry
 // their real .ts extension (tsconfig: allowImportingTsExtensions).
+import { httpCalc } from './calc-client.ts';
 import { createPool } from './client.ts';
 import { resolveCompany } from './identity-repository.ts';
 import { recordCalculation } from './calc-repository.ts';
@@ -95,7 +96,7 @@ try {
   const currency = currencies[0] ?? 'USD';
 
   const inputs = Object.fromEntries(usable.map((row) => [row.code, row.value]));
-  const response = CalcResponseSchema.parse(await postCalc(baseUrl, method, inputs, currency));
+  const response = CalcResponseSchema.parse(await httpCalc(baseUrl)(method, inputs, currency));
 
   const result = await recordCalculation(pool, {
     subjectEntityId: company.companyId,
@@ -141,15 +142,4 @@ async function fetchMethod(base: string, name: string) {
   const spec = methods[name];
   if (!spec) fail(`unknown method ${name}; the engine offers ${Object.keys(methods).join(', ')}`);
   return spec as { required: string[]; optional: string[] };
-}
-
-async function postCalc(base: string, name: string, inputs: Record<string, number>, currency: string) {
-  const response = await fetch(`${base}/calc/${name}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ inputs, currency }),
-  });
-  const body = await response.json();
-  if (!response.ok) fail(`${name} failed: ${JSON.stringify((body as { detail?: unknown }).detail ?? body)}`);
-  return body;
 }

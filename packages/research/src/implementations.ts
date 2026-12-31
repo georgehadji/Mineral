@@ -172,11 +172,12 @@ async function askFor(
   system: string,
   user: string,
 ): Promise<ModuleOutput> {
-  const output = await ask({ task, system, user });
+  const usable = (raw: ModuleOutput) => validateOutput(code, resolveHandles(context, raw));
+  const output = await ask({ task, system, user, accept: usable });
   // Handles become real ids before anything is validated, so every check
   // downstream -- here, and the snapshot check in packages/db -- sees the same
   // ids the rest of the system uses.
-  return validateOutput(code, resolveHandles(context, output));
+  return usable(output);
 }
 
 /**

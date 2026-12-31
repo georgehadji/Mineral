@@ -4,9 +4,10 @@ import {
   maxCostUsd,
   parseCall,
   prepareCall,
-  ProviderRefusal,
+  NotChargedError,
   sendCall,
   usageOf,
+  type ModelOutcome,
   type ModelRequest,
   type PreparedCall,
   type Transport,
@@ -35,6 +36,12 @@ export interface CallModelInput<T> extends ModelRequest<T> {
   apiKey?: string;
   /** Refuse a live call. A replay that misses is a failure, not a fresh call. */
   cacheOnly?: boolean;
+  /**
+   * Throws when the answer parses but breaks a rule of its caller. It runs
+   * before the answer is cached, because a cached answer is final: the same
+   * request gets it back every time.
+   */
+  accept?: (value: T) => void;
   /** The daily budget; read from the environment when absent. */
   spend?: ReserveOptions;
 }
@@ -64,13 +71,21 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
   let reservation: UUID | null = null;
   let answered: string | null = null;
 
-  try {
-    const cached = await readCache(pool, call.requestHash);
-    let responseBody: string;
-    let latencyMs: number | null = null;
+  const read = (body: string) => {
+    const outcome = parseCall(call, body);
+    input.accept?.(outcome.value);
+    return outcome;
+  };
 
-    if (cached) {
-      responseBody = cached.response_body;
+  try {
+    const replayed = await replay(pool, call.requestHash, read);
+    const cached = replayed !== null;
+    let latencyMs: number | null = null;
+    let outcome: ModelOutcome<T>;
+    let responseBody = '';
+
+    if (replayed) {
+      outcome = replayed;
     } else {
       if (input.cacheOnly) {
         throw new Error(`no cached response for request ${call.requestHash}`);
@@ -80,9 +95,9 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
       responseBody = sent.body;
       answered = sent.body;
       latencyMs = sent.latencyMs;
+      outcome = read(responseBody);
     }
 
-    const outcome = parseCall(call, responseBody);
     // The provider reports what it charged, so cost is recorded rather than
     // estimated from a price table that would have to be kept current.
     // A cache hit cost nothing; its tokens stay recorded, so the saving is
@@ -108,7 +123,7 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
     return {
       modelRunId,
       value: outcome.value,
-      cached: Boolean(cached),
+      cached,
       requestHash: call.requestHash,
       responseHash: outcome.responseHash,
       inputTokens: outcome.inputTokens,
@@ -121,7 +136,7 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
     // was charged for all the same.
     const usage = answered === null ? null : usageOf(answered);
     if (reservation) {
-      await settleSpend(pool, reservation, error instanceof ProviderRefusal ? 0 : (usage?.costUsd ?? null));
+      await settleSpend(pool, reservation, error instanceof NotChargedError ? 0 : (usage?.costUsd ?? null));
     }
     await logModelRun(pool, {
       input,
@@ -135,6 +150,27 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
       error: { message: error instanceof Error ? error.message : String(error) },
     });
     throw error;
+  }
+}
+
+/**
+ * The cached answer, if there is one that still passes. One that does not was
+ * stored before it was checked, or the rules have moved since; either way it
+ * can only fail, so it goes and the provider is asked again. The log of the
+ * call that produced it is a separate table and stays.
+ */
+async function replay<R>(
+  pool: Pool,
+  requestHash: string,
+  read: (body: string) => R,
+): Promise<R | null> {
+  const cached = await readCache(pool, requestHash);
+  if (!cached) return null;
+  try {
+    return read(cached.response_body);
+  } catch {
+    await pool.query(`delete from research.model_cache where request_hash = $1`, [requestHash]);
+    return null;
   }
 }
 

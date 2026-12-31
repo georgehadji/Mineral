@@ -13,6 +13,7 @@ import {
 } from '@mineral/research';
 import { inTransaction } from './client.ts';
 import { callModel } from './model-repository.ts';
+import { analyticsUrl, httpCalc, type CalcFn } from './calc-client.ts';
 import { recordCalculation } from './calc-repository.ts';
 import { ensureModuleDefinitions, registerPrompt, type Step } from './research-repository.ts';
 
@@ -48,13 +49,6 @@ export class DecisionError extends Error {
     this.name = 'DecisionError';
   }
 }
-
-/** The analytics service, as a seam. Keeps the tests off the network. */
-export type CalcFn = (
-  method: string,
-  inputs: Record<string, unknown>,
-  currency: string,
-) => Promise<unknown>;
 
 export interface DecideInput {
   runId: UUID;
@@ -348,26 +342,6 @@ async function ensureScenario(
 }
 
 // --- valuation --------------------------------------------------------------
-
-function httpCalc(baseUrl: string): CalcFn {
-  return async (method, inputs, currency) => {
-    const response = await fetch(`${baseUrl}/calc/${method}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ inputs, currency }),
-    }).catch((error: Error) => {
-      throw new DecisionError(
-        `the analytics service at ${baseUrl} is not answering (${error.message}); start it with pnpm analytics`,
-      );
-    });
-    const body: unknown = await response.json();
-    if (!response.ok) {
-      const detail = (body as { detail?: unknown }).detail ?? body;
-      throw new DecisionError(`${method} failed: ${JSON.stringify(detail)}`);
-    }
-    return body;
-  };
-}
 
 interface ValuationOutcome {
   calculationRunId: UUID | null;
@@ -689,7 +663,7 @@ async function persistThesis(
 export async function decide(pool: Pool, input: DecideInput): Promise<DecideResult> {
   const step = input.step ?? inlineStep;
   const calc =
-    input.calc ?? httpCalc(input.analyticsUrl ?? process.env.ANALYTICS_URL ?? 'http://127.0.0.1:8000');
+    input.calc ?? httpCalc(input.analyticsUrl ?? analyticsUrl());
 
   const run = await loadRun(pool, input.runId);
 
@@ -766,7 +740,14 @@ export async function decide(pool: Pool, input: DecideInput): Promise<DecideResu
 
   const output = await step('final-synthesis', async () => {
     const promptVersionId = await ensureSynthesisPrompt(pool);
+    const usable = (thesis: ThesisOutput) =>
+      validateThesis(thesis, {
+        claimKeys: new Set(findings.map((finding) => finding.claimKey)),
+        assumptionCodes: approvedCodes,
+        hasValuation: valuation.calculationRunId !== null,
+      });
     const result = await callModel(pool, {
+      accept: usable,
       task: 'synthesis',
       system: SYNTHESIS_SYSTEM,
       user:
@@ -783,11 +764,7 @@ export async function decide(pool: Pool, input: DecideInput): Promise<DecideResu
       apiKey: input.apiKey,
       cacheOnly: input.cacheOnly,
     });
-    return validateThesis(result.value, {
-      claimKeys: new Set(findings.map((finding) => finding.claimKey)),
-      assumptionCodes: approvedCodes,
-      hasValuation: valuation.calculationRunId !== null,
-    });
+    return usable(result.value);
   });
 
   // First claim wins where two modules chose the same key; the synthesis cites

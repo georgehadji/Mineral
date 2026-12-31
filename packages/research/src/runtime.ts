@@ -279,6 +279,12 @@ export type Ask = (request: {
   task: ModelTask;
   system: string;
   user: string;
+  /**
+   * Throws when an answer that has the right shape still cannot be used. The
+   * gateway runs it before keeping the answer: one stored first and refused
+   * afterwards would be replayed, and refused, forever.
+   */
+  accept?: (output: ModuleOutput) => void;
 }) => Promise<ModuleOutput>;
 
 export interface PromptSpec {

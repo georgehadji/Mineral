@@ -15,7 +15,8 @@ import { ASSUMPTION_BANDS, CORE_RECIPE } from '@mineral/research';
 import { createPool, inTransaction, type Pool } from './client.ts';
 import { runResearch } from './research-repository.ts';
 import { resolveCompany } from './identity-repository.ts';
-import { decide, type CalcFn } from './decision-repository.ts';
+import type { CalcFn } from './calc-client.ts';
+import { decide } from './decision-repository.ts';
 import { ensureFactDefinitions, upsertFact } from './facts.ts';
 import {
   claimDetail,

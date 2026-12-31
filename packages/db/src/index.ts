@@ -60,10 +60,10 @@ export {
   type RunResearchResult,
   type Step,
 } from './research-repository.ts';
+export { CalcError, httpCalc, type CalcFn } from './calc-client.ts';
 export {
   decide,
   DecisionError,
-  type CalcFn,
   type DecideInput,
   type DecideResult,
 } from './decision-repository.ts';

@@ -9,7 +9,7 @@ import {
 } from '@mineral/research';
 import { inTransaction } from './client.ts';
 import { currentFactVersion, ensureFactDefinitions, upsertFact } from './facts.ts';
-import type { CalcFn } from './decision-repository.ts';
+import type { CalcFn } from './calc-client.ts';
 
 /**
  * The supply chain (report J.11, brief section 17).

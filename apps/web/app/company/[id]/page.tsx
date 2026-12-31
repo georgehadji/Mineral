@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { companyPage, type ThesisNodeView } from '@mineral/db';
 import { pool } from '../../../lib/pool';
+import type { RunRefusal } from '@mineral/research';
 import { currentViewer } from '../../../lib/session';
 import { startRun } from '../../../lib/actions';
 import { day, exact, money, pct, ratio, stamp } from '../../../lib/format';
@@ -38,8 +39,22 @@ function Anchor({ node }: { node: ThesisNodeView }) {
   return <a href="#valuation">the valuation run</a>;
 }
 
-export default async function CompanyPage({ params }: { params: Promise<{ id: string }> }) {
+/** Fixed wording per code: the address bar never supplies the text. */
+const REFUSED: Record<RunRefusal, string> = {
+  run_active: 'You already have a run going. Start another when it finishes.',
+  daily_runs: 'You have started as many runs as one person may today. The count resets at 00:00 UTC.',
+  daily_budget: "Today's model budget is spent. It resets at 00:00 UTC.",
+};
+
+export default async function CompanyPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ refused?: string }>;
+}) {
   const { id } = await params;
+  const { refused } = await searchParams;
   const page = await companyPage(pool, id);
   if (!page) notFound();
 
@@ -296,7 +311,10 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
         </p>
       )}
 
-      <h2>Runs</h2>
+      <h2 id="runs">Runs</h2>
+      {refused && Object.hasOwn(REFUSED, refused) && (
+        <p className="error">{REFUSED[refused as RunRefusal]}</p>
+      )}
       {viewer ? (
         <form action={startRun} className="inline">
           <input type="hidden" name="companyId" value={company.companyId} />

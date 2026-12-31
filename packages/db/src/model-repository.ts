@@ -1,14 +1,18 @@
 import type { Pool, PoolClient } from 'pg';
 import type { UUID } from '@mineral/domain';
 import {
+  maxCostUsd,
   parseCall,
   prepareCall,
+  ProviderRefusal,
   sendCall,
+  usageOf,
   type ModelRequest,
   type PreparedCall,
   type Transport,
 } from '@mineral/ai';
 import { inTransaction } from './client.ts';
+import { reserveSpend, settleSpend, type ReserveOptions } from './spend-repository.ts';
 
 /**
  * The only place a model call meets SQL. Every call is logged to
@@ -31,6 +35,8 @@ export interface CallModelInput<T> extends ModelRequest<T> {
   apiKey?: string;
   /** Refuse a live call. A replay that misses is a failure, not a fresh call. */
   cacheOnly?: boolean;
+  /** The daily budget; read from the environment when absent. */
+  spend?: ReserveOptions;
 }
 
 export interface CallModelResult<T> {
@@ -55,6 +61,8 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
   // Outside the try: a schema that cannot be expressed is a programming error,
   // not a failed call, and logging it as one would be misleading.
   const call = prepareCall(input);
+  let reservation: UUID | null = null;
+  let answered: string | null = null;
 
   try {
     const cached = await readCache(pool, call.requestHash);
@@ -67,8 +75,10 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
       if (input.cacheOnly) {
         throw new Error(`no cached response for request ${call.requestHash}`);
       }
+      reservation = await reserveSpend(pool, maxCostUsd(call), input.spend);
       const sent = await sendCall(call, { transport: input.transport, apiKey: input.apiKey });
       responseBody = sent.body;
+      answered = sent.body;
       latencyMs = sent.latencyMs;
     }
 
@@ -81,6 +91,7 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
 
     const modelRunId = await inTransaction(pool, async (client) => {
       if (!cached) await writeCache(client, call, responseBody, outcome, outcome.costUsd);
+      if (reservation) await settleSpend(client, reservation, outcome.costUsd);
       return logModelRun(client, {
         input,
         call,
@@ -106,14 +117,20 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
       latencyMs,
     };
   } catch (error) {
+    // Usage comes from the response itself: an answer that could not be read
+    // was charged for all the same.
+    const usage = answered === null ? null : usageOf(answered);
+    if (reservation) {
+      await settleSpend(pool, reservation, error instanceof ProviderRefusal ? 0 : (usage?.costUsd ?? null));
+    }
     await logModelRun(pool, {
       input,
       call,
       status: 'failed',
-      inputTokens: null,
-      outputTokens: null,
+      inputTokens: usage?.inputTokens ?? null,
+      outputTokens: usage?.outputTokens ?? null,
       responseHash: null,
-      costUsd: null,
+      costUsd: usage?.costUsd ?? null,
       latencyMs: null,
       error: { message: error instanceof Error ? error.message : String(error) },
     });

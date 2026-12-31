@@ -31,10 +31,28 @@ export {
   type CallModelResult,
 } from './model-repository.ts';
 export {
+  allowSignInAttempt,
+  clearSignInAttempts,
+  linkAccount,
+  localOperator,
+  unlinkAccount,
+  userForAccount,
+} from './account-repository.ts';
+export {
+  dailySpendCap,
+  reserveSpend,
+  settleSpend,
+  spentToday,
+  SpendCapError,
+  DEFAULT_DAILY_SPEND_USD,
+  type ReserveOptions,
+} from './spend-repository.ts';
+export {
   ensureModuleDefinitions,
   freezeSnapshot,
   runResearch,
   ResearchRunError,
+  RunRefusedError,
   type FrozenSnapshot,
   type ModuleOutcome,
   type RejectedClaim,

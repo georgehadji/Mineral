@@ -333,12 +333,33 @@ passer-by must not be able to do is spend money on model calls. The trigger runs
 research, then verification, then the decision, and returns as soon as the run
 row exists so the status page has something to show.
 
+Accounts are created by the operator. There is no sign-up page and the sign-up
+endpoint is closed, because an open one is a stranger's way to the model key:
+
+```bash
+pnpm user add someone@example.com
+```
+
+```bash
+pnpm user list
+```
+
+`pnpm user approve` links an account that existed before approval did, and
+`pnpm user remove` ends its sessions and deletes it. Signing in is limited per
+address and per account.
+
+One person may have one run going and start ten a day. Model calls share a
+budget of `MINERAL_DAILY_SPEND_USD` (default $1) per UTC day, over the web app
+and the CLIs together: each call reserves the most it could cost before it is
+sent, so the budget cannot be overrun by calls that go out together.
+
 On one machine there is no passer-by, so `MINERAL_LOCAL_OPERATOR` disconnects
 the sign-in rather than removing it: set it to an address and the app skips the
 session, attributes runs to that person's `core.users` row, and sends
 `/sign-in` back to the index. Unset it and Better Auth guards the trigger
 again, unchanged. It is opt-in for the obvious reason -- an environment that
-never sets it is closed, and a host anyone can reach must not set it.
+never sets it is closed. A production build ignores it, and `pnpm web` listens on
+this machine only.
 
 ## Supply chain
 

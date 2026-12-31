@@ -1,4 +1,5 @@
 import { headers } from 'next/headers';
+import { localOperator, userForAccount } from '@mineral/db';
 import { auth } from './auth';
 import { pool } from './pool';
 
@@ -24,30 +25,31 @@ export interface Viewer {
  * names that person, so runs are still attributed to a real core.users row
  * rather than to nobody. Better Auth stays wired and takes the session path
  * back the moment the variable is unset -- so this is opt-in, and an
- * environment that forgets to set it is guarded, not open.
+ * environment that forgets to set it is guarded, not open. A production build
+ * ignores it: that is the build other people can reach.
  */
 export async function currentViewer(): Promise<Viewer | null> {
-  const operator = process.env.MINERAL_LOCAL_OPERATOR?.trim();
-  const session = operator ? null : await auth.api.getSession({ headers: await headers() });
-  const email = operator || session?.user?.email;
-  if (!email) return null;
+  const operator =
+    process.env.NODE_ENV === 'production' ? undefined : process.env.MINERAL_LOCAL_OPERATOR?.trim();
+  if (operator) {
+    return {
+      authUserId: 'local-operator',
+      email: operator,
+      name: operator,
+      userId: await localOperator(pool, operator),
+      local: true,
+    };
+  }
 
-  // One domain row per email, created on first sight. Better Auth's table and
-  // core.users are kept apart on purpose (see lib/auth.ts); this is the join.
-  const { rows } = await pool.query<{ id: string }>(
-    `insert into core.users (email) values ($1)
-     on conflict (email) do update set updated_at = now()
-     returning id`,
-    [email],
-  );
-  const userId = rows[0]?.id;
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session) return null;
+  const userId = await userForAccount(pool, session.user.id);
   if (!userId) return null;
-
   return {
-    authUserId: session?.user.id ?? 'local-operator',
-    email,
-    name: session?.user.name ?? email,
+    authUserId: session.user.id,
+    email: session.user.email,
+    name: session.user.name,
     userId,
-    local: session === null,
+    local: false,
   };
 }

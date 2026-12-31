@@ -5,3 +5,6 @@ import { testDatabaseUrl } from './packages/db/src/test-database.ts';
 const url = testDatabaseUrl();
 if (url) process.env.DATABASE_URL = url;
 else delete process.env.DATABASE_URL;
+
+// The suites share one ledger and stub the provider; the cap has its own tests.
+process.env.MINERAL_DAILY_SPEND_USD = '1000000';

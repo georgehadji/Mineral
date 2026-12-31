@@ -24,6 +24,24 @@ export const ROUTING: Record<ModelTier, string> = {
   strong: 'anthropic/claude-opus-5',
 };
 
+/**
+ * The most a routed model charges, in dollars per million tokens, taken from
+ * OpenRouter's dearest regional endpoint (December 2026). Used only to reserve
+ * budget before a call; what is recorded is always what the provider reports.
+ * A model that is not listed is assumed to be the dearest one here.
+ */
+const PRICE_CEILING: Record<string, { input: number; output: number }> = {
+  [ROUTING.cheap]: { input: 1.1, output: 5.5 },
+  [ROUTING.strong]: { input: 5.5, output: 27.5 },
+};
+
+/** An upper estimate of one call: a token is never taken to exceed 3 bytes. */
+export function maxCostUsd(call: PreparedRequest): number {
+  const price = PRICE_CEILING[call.model] ?? PRICE_CEILING[ROUTING.strong]!;
+  const inputTokens = Buffer.byteLength(call.body) / 3;
+  return (inputTokens * price.input + call.maxTokens * price.output) / 1e6;
+}
+
 export type ModelTask = 'extraction' | 'classification' | 'synthesis' | 'verification';
 
 /**
@@ -86,6 +104,7 @@ export interface PreparedRequest {
   toolName: string;
   /** Null when the parameter is not sent at all; see TEMPERATURE. */
   temperature: number | null;
+  maxTokens: number;
   /** Exact bytes to send. */
   body: string;
   /** Cache key. Covers everything that can change the answer. */
@@ -99,13 +118,14 @@ export interface PreparedCall<T> extends PreparedRequest {
 export function prepareCall<T>(request: ModelRequest<T>): PreparedCall<T> {
   const model = request.model ?? modelFor(request.task);
   const toolName = request.toolName ?? DEFAULT_TOOL_NAME;
+  const maxTokens = request.maxTokens ?? DEFAULT_MAX_TOKENS;
   const body = buildRequestBody({
     model,
     system: request.system,
     user: request.user,
     toolName,
     schema: zodToJsonSchema(request.schema),
-    maxTokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
+    maxTokens,
     temperature: TEMPERATURE,
   });
   return {
@@ -113,6 +133,7 @@ export function prepareCall<T>(request: ModelRequest<T>): PreparedCall<T> {
     model,
     toolName,
     temperature: TEMPERATURE,
+    maxTokens,
     body,
     requestHash: sha256(`${OPENROUTER_PROVIDER}\n${body}`),
     schema: request.schema,
@@ -133,6 +154,11 @@ const fetchTransport: Transport = async (url, init) => {
   const response = await fetch(url, init);
   return { status: response.status, body: await response.text() };
 };
+
+/** The provider answered and did not run the call, so nothing was charged. */
+export class ProviderRefusal extends Error {
+  override readonly name = 'ProviderRefusal';
+}
 
 export interface SendOptions {
   transport?: Transport;
@@ -156,7 +182,7 @@ export async function sendCall(
   });
   const latencyMs = Date.now() - started;
   if (response.status !== 200) {
-    throw new Error(`openrouter returned ${response.status}: ${response.body.slice(0, 300)}`);
+    throw new ProviderRefusal(`openrouter returned ${response.status}: ${response.body.slice(0, 300)}`);
   }
   return { body: response.body, latencyMs };
 }

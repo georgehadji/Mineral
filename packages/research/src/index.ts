@@ -1,3 +1,10 @@
+export {
+  DEFAULT_RUN_LIMITS,
+  refuseRun,
+  type RunLimits,
+  type RunRefusal,
+  type RunUsage,
+} from './admission.ts';
 export { MODULE_REGISTRY, MODULES_BY_CODE, type ModuleDecl } from './modules.ts';
 export { RecipeSchema, parseRecipe, type Recipe } from './recipe.ts';
 export { buildDag, RecipeError, type RecipeDag } from './dag.ts';

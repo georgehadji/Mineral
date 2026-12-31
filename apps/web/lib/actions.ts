@@ -2,8 +2,8 @@
 
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { CORE_RECIPE } from '@mineral/research';
-import { decide, runResearch, verifyRun } from '@mineral/db';
+import { CORE_RECIPE, DEFAULT_RUN_LIMITS } from '@mineral/research';
+import { decide, runResearch, RunRefusedError, verifyRun } from '@mineral/db';
 import { auth } from './auth';
 import { pool } from './pool';
 import { currentViewer } from './session';
@@ -30,6 +30,7 @@ export async function startRun(formData: FormData): Promise<void> {
       companyId,
       recipe: CORE_RECIPE,
       userId: viewer.userId,
+      limits: DEFAULT_RUN_LIMITS,
       onStart: resolve,
     }).then(async (result) => {
       if (result.status !== 'completed') return;
@@ -41,41 +42,17 @@ export async function startRun(formData: FormData): Promise<void> {
     pipeline.then(
       () => {},
       (error: unknown) => {
-        console.error('run pipeline failed', error);
+        if (!(error instanceof RunRefusedError)) console.error('run pipeline failed', error);
         reject(error instanceof Error ? error : new Error(String(error)));
       },
     );
+  }).catch((error: unknown) => {
+    if (error instanceof RunRefusedError) return { refusal: error.refusal };
+    throw error;
   });
 
+  if (typeof runId !== 'string') redirect(`/company/${companyId}?refused=${runId.refusal}#runs`);
   redirect(`/run/${runId}`);
-}
-
-function back(path: string, message: string): never {
-  redirect(`${path}?error=${encodeURIComponent(message)}`);
-}
-
-export async function signUp(formData: FormData): Promise<void> {
-  const email = String(formData.get('email') ?? '');
-  const password = String(formData.get('password') ?? '');
-  const name = String(formData.get('name') ?? '').trim() || email;
-  try {
-    await auth.api.signUpEmail({ body: { email, password, name }, headers: await headers() });
-  } catch (error) {
-    back('/sign-in', error instanceof Error ? error.message : 'could not create the account');
-  }
-  redirect('/');
-}
-
-export async function signIn(formData: FormData): Promise<void> {
-  const email = String(formData.get('email') ?? '');
-  const password = String(formData.get('password') ?? '');
-  try {
-    await auth.api.signInEmail({ body: { email, password }, headers: await headers() });
-  } catch {
-    // Deliberately not saying which half was wrong.
-    back('/sign-in', 'that email and password do not match');
-  }
-  redirect('/');
 }
 
 export async function signOut(): Promise<void> {

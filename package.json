@@ -29,6 +29,7 @@
     "db:seed": "psql -d \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f packages/db/seeds/001-rare-earth-issuers.sql -f packages/db/seeds/002-supply-chain-ontology.sql -f packages/db/seeds/003-facilities.sql",
     "local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-local.ps1",
     "web": "pnpm --filter @mineral/web dev",
+    "user": "pnpm --filter @mineral/web user",
     "web:build": "pnpm --filter @mineral/web build"
   },
   "devDependencies": {

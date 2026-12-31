@@ -10,15 +10,19 @@ import {
   buildDag,
   citationFault,
   quoteIsContained,
+  refuseRun,
   type ContextChunk,
   type ContextFact,
   type ModuleImpl,
   type ModuleOutput,
   type Recipe,
+  type RunLimits,
+  type RunRefusal,
   type ResearchContext,
 } from '@mineral/research';
 import { inTransaction } from './client.ts';
 import { callModel } from './model-repository.ts';
+import { dailySpendCap, spentToday } from './spend-repository.ts';
 import { resolveCompany } from './identity-repository.ts';
 
 /**
@@ -51,6 +55,8 @@ export interface RunResearchInput {
   step?: Step;
   /** Who asked. Research state is global; the run still records the requester. */
   userId?: UUID;
+  /** Hold the requester to these limits. The CLIs, which are the operator, do not. */
+  limits?: RunLimits;
   /** Called with the run id as soon as the row exists, before the modules run,
    *  so a caller that does not wait for the whole DAG still has something to
    *  show a status page. */
@@ -532,6 +538,40 @@ async function nextAttempt(pool: Pool, runId: UUID, moduleDefinitionId: UUID): P
   return rows[0]?.attempt ?? 1;
 }
 
+export class RunRefusedError extends Error {
+  override readonly name = 'RunRefusedError';
+  readonly refusal: RunRefusal;
+  constructor(refusal: RunRefusal) {
+    super(`the run was not started: ${refusal}`);
+    this.refusal = refusal;
+  }
+}
+
+/**
+ * Counts and decides inside the transaction that creates the run. The lock is
+ * per person, so two clicks at the limit are answered one after the other.
+ */
+async function admit(client: PoolClient, userId: UUID | undefined, limits: RunLimits): Promise<void> {
+  if (!userId) throw new ResearchRunError('a limited run needs a requester');
+  await client.query(`select pg_advisory_xact_lock(hashtext('research.runs'), hashtext($1))`, [userId]);
+  const { rows } = await client.query<{ active: number; today: number }>(
+    `select count(*) filter (where status = 'running')::int as active,
+            count(*) filter (where requested_at >= date_trunc('day', now(), 'UTC'))::int as today
+       from research.runs where user_id = $1`,
+    [userId],
+  );
+  const refusal = refuseRun(
+    {
+      activeRuns: rows[0]!.active,
+      runsToday: rows[0]!.today,
+      spentTodayUsd: await spentToday(client),
+      dailyCapUsd: dailySpendCap(),
+    },
+    limits,
+  );
+  if (refusal) throw new RunRefusedError(refusal);
+}
+
 export async function runResearch(pool: Pool, input: RunResearchInput): Promise<RunResearchResult> {
   const step = input.step ?? inlineStep;
   const asOfDate = input.asOfDate ?? new Date().toISOString().slice(0, 10);
@@ -588,26 +628,27 @@ export async function runResearch(pool: Pool, input: RunResearchInput): Promise<
     };
   }
 
-  const runId =
-    existing.rows[0]?.id ??
-    (
-      await pool.query<{ id: string }>(
-        `insert into research.runs
-           (subject_type, subject_id, recipe_id, as_of_date, depth_mode, status,
-            snapshot_id, idempotency_key, started_at, user_id)
-         values ('company', $1, $2, $3, $4, 'running', $5, $6, now(), $7)
-         returning id`,
-        [
-          subject.companyId,
-          recipeId,
-          asOfDate,
-          input.recipe.depth,
-          snapshot.id,
-          idempotencyKey,
-          input.userId ?? null,
-        ],
-      )
-    ).rows[0]?.id;
+  const runId = await inTransaction(pool, async (client) => {
+    if (input.limits) await admit(client, input.userId, input.limits);
+    if (existing.rows[0]) return existing.rows[0].id;
+    const { rows } = await client.query<{ id: string }>(
+      `insert into research.runs
+         (subject_type, subject_id, recipe_id, as_of_date, depth_mode, status,
+          snapshot_id, idempotency_key, started_at, user_id)
+       values ('company', $1, $2, $3, $4, 'running', $5, $6, now(), $7)
+       returning id`,
+      [
+        subject.companyId,
+        recipeId,
+        asOfDate,
+        input.recipe.depth,
+        snapshot.id,
+        idempotencyKey,
+        input.userId ?? null,
+      ],
+    );
+    return rows[0]?.id;
+  });
   if (!runId) throw new ResearchRunError('could not create the run');
   input.onStart?.(runId);
 

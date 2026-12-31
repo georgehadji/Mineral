@@ -3,10 +3,11 @@ services:
     image: postgres:16
     container_name: mineral-pg
     environment:
-      POSTGRES_PASSWORD: mineral
+      # A local default. The port below is bound to this machine only.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mineral}
       POSTGRES_DB: mineral
     ports:
-      - '55432:5432'
+      - '127.0.0.1:55432:5432'
     volumes:
       - mineral-pgdata:/var/lib/postgresql/data
     healthcheck:

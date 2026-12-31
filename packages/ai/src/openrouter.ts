@@ -91,6 +91,31 @@ interface OpenRouterResponse {
   usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
 }
 
+export interface ProviderUsage {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd: number | null;
+}
+
+/**
+ * What a response says it used, whether or not its answer can be read. An
+ * unusable answer was still paid for, and the log has to say so.
+ */
+export function usageOf(body: string): ProviderUsage {
+  const none = { inputTokens: null, outputTokens: null, costUsd: null };
+  try {
+    const usage = (JSON.parse(body) as OpenRouterResponse).usage;
+    if (!usage) return none;
+    return {
+      inputTokens: usage.prompt_tokens ?? null,
+      outputTokens: usage.completion_tokens ?? null,
+      costUsd: typeof usage.cost === 'number' ? usage.cost : null,
+    };
+  } catch {
+    return none;
+  }
+}
+
 export function parseResponseBody(body: string, toolName: string): ProviderResult {
   const response = JSON.parse(body) as OpenRouterResponse;
   if (response.error) {

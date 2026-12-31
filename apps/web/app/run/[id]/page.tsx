@@ -2,13 +2,14 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { runStatus } from '@mineral/db';
 import { pool } from '../../../lib/pool';
-import { day, stamp } from '../../../lib/format';
+import { isUuid, day, stamp } from '../../../lib/format';
 import { Status } from '../../ui';
 
 const FINISHED = new Set(['completed', 'failed', 'cancelled']);
 
 export default async function RunPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  if (!isUuid(id)) notFound();
   const run = await runStatus(pool, id);
   if (!run) notFound();
 

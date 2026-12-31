@@ -5,7 +5,7 @@ import { pool } from '../../../lib/pool';
 import type { RunRefusal } from '@mineral/research';
 import { currentViewer } from '../../../lib/session';
 import { startRun } from '../../../lib/actions';
-import { day, exact, money, pct, ratio, stamp } from '../../../lib/format';
+import { day, exact, isUuid, measure, pct, ratio, stamp } from '../../../lib/format';
 import { Status, Verdict } from '../../ui';
 
 const GROUPS: [string, string][] = [
@@ -54,12 +54,14 @@ export default async function CompanyPage({
   searchParams: Promise<{ refused?: string }>;
 }) {
   const { id } = await params;
+  if (!isUuid(id)) notFound();
   const { refused } = await searchParams;
   const page = await companyPage(pool, id);
   if (!page) notFound();
 
   const viewer = await currentViewer();
   const { company, thesis, nodes, assumptions, valuation, evidence, changed, runs } = page;
+  const ranged = valuation?.outputs.some((output) => output.scenarios > 1) ?? false;
   const grouped = GROUPS.map(
     ([type, label]) => [label, nodes.filter((node) => node.nodeType === type)] as const,
   ).filter(([, list]) => list.length > 0);
@@ -120,7 +122,7 @@ export default async function CompanyPage({
               <p className="sub">The thesis restated itself without changing what it rests on.</p>
             )}
             {changed.nodes.map((node) => (
-              <p key={`${node.change}-${node.key}`}>
+              <p key={`${node.change}-${node.nodeType}-${node.key}-${node.statement}`}>
                 <span className={`tag ${node.change === 'removed' ? 'bad' : 'warn'}`}>
                   {node.change}
                 </span>{' '}
@@ -165,19 +167,21 @@ export default async function CompanyPage({
               <tr>
                 <th>Output</th>
                 <th>Value</th>
-                <th>Range across scenarios</th>
+                {ranged && <th>Range across scenarios</th>}
               </tr>
             </thead>
             <tbody>
               {valuation.outputs.map((output) => (
                 <tr key={output.code}>
                   <td>{output.name}</td>
-                  <td className="num">{money(output.value, valuation.currency)}</td>
-                  <td className="num sub">
-                    {money(output.low, valuation.currency)} to{' '}
-                    {money(output.high, valuation.currency)}
-                    {` (${output.runs} run${output.runs === 1 ? '' : 's'})`}
-                  </td>
+                  <td className="num">{measure(output.value, output.unit, valuation.currency)}</td>
+                  {ranged && (
+                    <td className="num sub">
+                      {measure(output.low, output.unit, valuation.currency)} to{' '}
+                      {measure(output.high, output.unit, valuation.currency)}
+                      {` (${output.scenarios} scenarios)`}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -195,12 +199,10 @@ export default async function CompanyPage({
             </thead>
             <tbody>
               {valuation.inputs.map((input) => (
-                <tr key={`${input.kind}-${input.code}`}>
+                <tr key={`${input.kind}-${input.role ?? input.code}`}>
                   <td>{input.name}</td>
                   <td className="num">
-                    {input.kind === 'fact'
-                      ? money(input.value, valuation.currency)
-                      : exact(input.value)}
+                    {measure(input.value, input.unit, valuation.currency)}
                   </td>
                   <td>
                     <span className="tag">{input.kind}</span>
@@ -210,8 +212,10 @@ export default async function CompanyPage({
                       <Link href={`/document/${input.sourceDocumentVersionId}`}>
                         the filing it was read from
                       </Link>
-                    ) : (
+                    ) : input.kind === 'assumption' ? (
                       <a href={`#assumption-${input.code}`}>approved assumption</a>
+                    ) : (
+                      <span className="sub">calculated from the filed figures listed here</span>
                     )}
                   </td>
                 </tr>
@@ -221,7 +225,8 @@ export default async function CompanyPage({
         </>
       ) : (
         <p className="sub">
-          Nothing valued yet. A valuation needs approved assumptions and a promoted cash-flow fact.
+          {thesis ? 'This thesis has no valuation. ' : 'Nothing valued yet. '}
+          One needs approved assumptions and a year of positive free cash flow on record.
         </p>
       )}
 

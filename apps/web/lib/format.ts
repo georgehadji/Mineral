@@ -22,6 +22,20 @@ export function ratio(value: number | null, unit: string | null): string {
   return `${PLAIN.format(value)}${unit && unit !== 'years' ? ` ${unit}` : unit === 'years' ? ' years' : ''}`;
 }
 
+/** A stored figure in the unit it was stored with. Only money reads as money. */
+export function measure(value: number | null, unit: string | null, currency: string | null): string {
+  if (value === null) return '--';
+  if (unit !== null && unit === currency) return money(value, currency);
+  if (unit === 'x') return `${PLAIN.format(value)}x`;
+  if (unit === 'shares') return `${COMPACT.format(value)} shares`;
+  return ratio(value, unit);
+}
+
+/** A route parameter that is not a uuid names nothing, so the page is a 404. */
+export function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+}
+
 export function pct(value: number | null): string {
   return value === null ? '--' : `${Math.round(value * 100)}%`;
 }

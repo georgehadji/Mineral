@@ -92,12 +92,12 @@ export interface ValuationOutputView {
   name: string;
   value: number;
   unit: string;
-  /** The range this figure has taken across every run of the same method. With
-   *  one scenario low equals high; a second scenario widens it without any
-   *  change here, which is what makes this a read model rather than a report. */
+  /** The range across the scenarios of the thesis's own run. With one scenario
+   *  low equals high; a second widens it without any change here. Valuations of
+   *  other runs are other theses, not other scenarios of this one. */
   low: number;
   high: number;
-  runs: number;
+  scenarios: number;
 }
 
 export interface ValuationInputView {
@@ -359,13 +359,14 @@ interface ThesisRow {
   confidence: string | null;
   created_at: string;
   research_run_id: string;
+  calculation_run_id: string | null;
   as_of_date: string;
 }
 
 async function loadThesis(pool: Pool, companyId: UUID, versionNo?: number): Promise<ThesisRow | null> {
   const { rows } = await pool.query<ThesisRow>(
     `select tv.id, tv.version_no, tv.verdict, tv.summary, tv.confidence::text,
-            tv.created_at::text, tv.research_run_id, r.as_of_date::text
+            tv.created_at::text, tv.research_run_id, tv.calculation_run_id, r.as_of_date::text
        from research.thesis_versions tv
        join research.runs r on r.id = tv.research_run_id
       where tv.subject_id = $1 and ($2::int is null or tv.version_no = $2)
@@ -448,6 +449,26 @@ function nodeKey(row: NodeRow): string {
   return `statement:${row.statement.trim().toLowerCase()}`;
 }
 
+/**
+ * Pairs the nodes of two thesis versions. Two nodes may rest on one claim -- a
+ * driver and the risk that it reverses -- so a node is paired with one of its
+ * own type first, and only what is left over is paired on the claim alone,
+ * which is how a driver that became a risk still reads as one node.
+ */
+function pairNodes(previous: readonly NodeRow[], current: readonly NodeRow[]) {
+  const before = [...previous];
+  const was = new Map<NodeRow, NodeRow>();
+  const typed = (row: NodeRow) => `${row.node_type} ${nodeKey(row)}`;
+  for (const keyOf of [typed, nodeKey]) {
+    for (const row of current) {
+      if (was.has(row)) continue;
+      const at = before.findIndex((candidate) => keyOf(candidate) === keyOf(row));
+      if (at !== -1) was.set(row, before.splice(at, 1)[0]!);
+    }
+  }
+  return { was, removed: before };
+}
+
 async function loadEdges(pool: Pool, thesisVersionId: UUID): Promise<ThesisEdgeView[]> {
   const { rows } = await pool.query<{ from_node_id: string; edge_type: string; to_node_id: string }>(
     `select e.from_node_id, e.edge_type, e.to_node_id
@@ -469,7 +490,7 @@ async function loadEdges(pool: Pool, thesisVersionId: UUID): Promise<ThesisEdgeV
  * part of reading a valuation honestly, and hiding it would leave the page
  * saying only what survived.
  */
-async function loadAssumptions(pool: Pool, companyId: UUID): Promise<AssumptionView[]> {
+async function loadAssumptions(pool: Pool, companyId: UUID, runId: UUID | null): Promise<AssumptionView[]> {
   const { rows } = await pool.query<{
     assumption_id: string;
     id: string;
@@ -495,13 +516,15 @@ async function loadAssumptions(pool: Pool, companyId: UUID): Promise<AssumptionV
             av.rationale, av.status, av.proposed_by, av.approved_by,
             av.approved_at::text, av.source_claim_id, cl.claim_key,
             exists (select 1 from valuation.scenario_assumptions sa
-                     where sa.assumption_version_id = av.id) as in_scenario
+                     join valuation.scenarios s on s.id = sa.scenario_id
+                    where sa.assumption_version_id = av.id
+                      and (s.research_run_id = $2 or s.research_run_id is null)) as in_scenario
        from valuation.assumptions a
        join valuation.assumption_versions av on av.assumption_id = a.id
        left join research.claims cl on cl.id = av.source_claim_id
       where a.subject_id = $1
       order by a.id, av.version_no desc`,
-    [companyId],
+    [companyId, runId],
   );
   return rows
     .map((row) => ({
@@ -526,7 +549,13 @@ async function loadAssumptions(pool: Pool, companyId: UUID): Promise<AssumptionV
     .sort((left, right) => left.code.localeCompare(right.code));
 }
 
-async function loadValuation(pool: Pool, companyId: UUID): Promise<ValuationView | null> {
+/**
+ * The valuation the thesis was written over, or null when it had none. Never
+ * "the latest calculation": a ratio computed afterwards is not a valuation, and
+ * an older DCF is not this thesis's.
+ */
+async function loadValuation(pool: Pool, calculationRunId: UUID | null): Promise<ValuationView | null> {
+  if (!calculationRunId) return null;
   const { rows } = await pool.query<{
     id: string;
     method: string;
@@ -535,32 +564,34 @@ async function loadValuation(pool: Pool, companyId: UUID): Promise<ValuationView
     calculated_at: string;
     currency: string | null;
     scenario_name: string | null;
+    research_run_id: string | null;
     outputs: { code: string; name: string; value: number; unit: string }[] | null;
   }>(
     `select cr.id, cr.method, cr.engine, cr.engine_version, cr.calculated_at::text,
             cr.input_snapshot->>'currency' as currency,
-            s.name as scenario_name,
+            s.name as scenario_name, cr.research_run_id,
             cr.output->'outputs' as outputs
        from valuation.calculation_runs cr
        left join valuation.scenarios s on s.id = cr.scenario_id
-      where cr.subject_id = $1 and cr.status = 'completed'
-      order by cr.calculated_at desc
-      limit 1`,
-    [companyId],
+      where cr.id = $1`,
+    [calculationRunId],
   );
   const run = rows[0];
   if (!run) return null;
 
-  const spread = await pool.query<{ code: string; low: number; high: number; runs: number }>(
+  const spread = await pool.query<{ code: string; low: number; high: number; scenarios: number }>(
     `select o->>'code' as code,
             min((o->>'value')::float8) as low,
             max((o->>'value')::float8) as high,
-            count(*)::int as runs
-       from valuation.calculation_runs cr,
+            count(*)::int as scenarios
+       from (select distinct on (scenario_id) output
+               from valuation.calculation_runs
+              where research_run_id = $1 and method = $2 and status = 'completed'
+                and scenario_id is not null
+              order by scenario_id, calculated_at desc) cr,
             lateral jsonb_array_elements(cr.output->'outputs') o
-      where cr.subject_id = $1 and cr.status = 'completed' and cr.method = $2
       group by 1`,
-    [companyId, run.method],
+    [run.research_run_id, run.method],
   );
   const byCode = new Map(spread.rows.map((row) => [row.code, row]));
 
@@ -614,7 +645,7 @@ async function loadValuation(pool: Pool, companyId: UUID): Promise<ValuationView
         unit: output.unit,
         low: range?.low ?? output.value,
         high: range?.high ?? output.value,
-        runs: range?.runs ?? 1,
+        scenarios: range?.scenarios ?? 1,
       };
     }),
     inputs: inputs.rows.map((row) =>
@@ -728,12 +759,12 @@ async function loadWhatChanged(
     loadNodes(pool, current.id),
     loadNodes(pool, previous.id),
   ]);
-  const before = new Map(previousNodes.map((row) => [nodeKey(row), row]));
-  const after = new Map(currentNodes.map((row) => [nodeKey(row), row]));
+  const { was: earlier, removed } = pairNodes(previousNodes, currentNodes);
 
   const nodes: NodeChange[] = [];
-  for (const [key, row] of after) {
-    const was = before.get(key);
+  for (const row of currentNodes) {
+    const key = nodeKey(row);
+    const was = earlier.get(row);
     if (!was) {
       nodes.push({
         change: 'added',
@@ -752,11 +783,10 @@ async function loadWhatChanged(
       });
     }
   }
-  for (const [key, row] of before) {
-    if (after.has(key)) continue;
+  for (const row of removed) {
     nodes.push({
       change: 'removed',
-      key,
+      key: nodeKey(row),
       nodeType: row.node_type,
       statement: row.statement,
       previousStatement: row.statement,
@@ -893,8 +923,8 @@ export async function companyPage(pool: Pool, companyId: UUID): Promise<CompanyP
 
   const thesis = await loadThesis(pool, companyId);
   const [assumptions, valuation, evidence, runs] = await Promise.all([
-    loadAssumptions(pool, companyId),
-    loadValuation(pool, companyId),
+    loadAssumptions(pool, companyId, thesis?.research_run_id ?? null),
+    loadValuation(pool, thesis?.calculation_run_id ?? null),
     loadEvidenceCounts(pool, companyId, thesis?.research_run_id ?? null),
     recentRuns(pool, companyId),
   ]);

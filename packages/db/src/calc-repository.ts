@@ -40,6 +40,12 @@ export interface RecordCalculationInput {
    * a growth rate and a year count that the method never sees by those names.
    */
   inputAssumptionVersions?: Readonly<Record<string, UUID>>;
+  /**
+   * Reported revisions behind an input that was itself calculated, by the role
+   * they played. Recorded on the run so its lineage is exact: a derived value
+   * that came out unchanged keeps the edges of every run that produced it.
+   */
+  supportingFactVersions?: Readonly<Record<string, UUID>>;
   /** Slice of time the derived facts belong to. */
   period?: FactPeriod;
   researchRunId?: UUID | null;
@@ -56,6 +62,8 @@ export interface RecordCalculationResult {
   superseded: number;
   /** Derivation edges written, derived revision to input revision. */
   derivations: number;
+  /** The fact revision holding each output. Empty when nothing was promoted. */
+  outputVersions: Readonly<Record<string, UUID>>;
   /** What the promoted revisions are entitled to be called. */
   epistemicStatus: EpistemicStatus;
 }
@@ -80,6 +88,17 @@ export async function recordCalculation(
     const calculationRunId = await insertRun(client, input);
     await linkRunInputs(client, calculationRunId, input);
 
+    const epistemicStatus = factEpistemicStatus({ extractionMethod: 'calculated', status: 'promoted' });
+    // A result computed from a superseded figure is a true record of an old
+    // calculation and a false statement of the current one. The run is kept;
+    // the fact is not touched.
+    if (!(await inputsAreCurrent(client, input))) {
+      return {
+        calculationRunId, promoted: 0, unchanged: 0, superseded: 0, derivations: 0,
+        outputVersions: {}, epistemicStatus,
+      };
+    }
+
     const definitionIds = await ensureFactDefinitions(
       client,
       response.outputs.map((output) => ({
@@ -94,6 +113,7 @@ export async function recordCalculation(
     // Revisions produced by this run, so a later output can derive from an
     // earlier one. Methods that do this have to emit the input first.
     const sources = new Map<string, UUID>(Object.entries(input.inputFactVersions ?? {}));
+    const outputVersions: Record<string, UUID> = {};
     let promoted = 0;
     let unchanged = 0;
     let superseded = 0;
@@ -133,6 +153,7 @@ export async function recordCalculation(
 
       derivations += await linkDerivation(client, versionId, output.inputs, sources, calculationRunId);
       sources.set(output.code, versionId);
+      outputVersions[output.code] = versionId;
     }
 
     return {
@@ -141,9 +162,25 @@ export async function recordCalculation(
       unchanged,
       superseded,
       derivations,
-      epistemicStatus: factEpistemicStatus({ extractionMethod: 'calculated', status: 'promoted' }),
+      outputVersions,
+      epistemicStatus,
     };
   });
+}
+
+async function inputsAreCurrent(client: PoolClient, input: RecordCalculationInput): Promise<boolean> {
+  const ids = [
+    ...Object.values(input.inputFactVersions ?? {}),
+    ...Object.values(input.supportingFactVersions ?? {}),
+  ];
+  const { rows } = await client.query(
+    `select 1 from evidence.fact_versions fv
+       join evidence.facts f on f.id = fv.fact_id
+      where fv.id = any($1::uuid[]) and f.current_version_id is distinct from fv.id
+      limit 1`,
+    [ids],
+  );
+  return rows.length === 0;
 }
 
 async function insertRun(client: PoolClient, input: RecordCalculationInput): Promise<UUID> {
@@ -182,6 +219,13 @@ async function linkRunInputs(
       `insert into valuation.calculation_run_inputs (calculation_run_id, fact_version_id, role)
        values ($1, $2, $3) on conflict do nothing`,
       [calculationRunId, factVersionId, code],
+    );
+  }
+  for (const [role, factVersionId] of Object.entries(input.supportingFactVersions ?? {})) {
+    await client.query(
+      `insert into valuation.calculation_run_inputs (calculation_run_id, fact_version_id, role)
+       values ($1, $2, $3) on conflict do nothing`,
+      [calculationRunId, factVersionId, role],
     );
   }
   for (const [code, assumptionVersionId] of Object.entries(input.inputAssumptionVersions ?? {})) {

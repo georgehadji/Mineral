@@ -128,6 +128,18 @@ describe.skipIf(!url)('web read models', () => {
               confidence: 0.85,
               claim_key: DRIVER_KEY,
             },
+            // The later thesis adds a risk resting on the driver's own claim.
+            ...(options.verdict === 'bullish'
+              ? [
+                  {
+                    key: 'reversal',
+                    node_type: 'RISK',
+                    statement: 'A single project is also a single point of failure.',
+                    confidence: 0.7,
+                    claim_key: DRIVER_KEY,
+                  },
+                ]
+              : []),
             {
               key: 'rate',
               node_type: 'ASSUMPTION',
@@ -436,9 +448,10 @@ describe.skipIf(!url)('web read models', () => {
     const equity = view.valuation!.outputs.find((output) => output.code.startsWith('dcf_equity'));
     expect(equity).toBeDefined();
     expect(equity!.value).toBe(1_410_000_000);
-    // Two runs of the same method, so the range is real rather than a point.
-    expect(equity!.runs).toBe(2);
-    expect(equity!.low).toBe(1_105_000_000);
+    // The earlier run valued it at 1,105M. That is another thesis's valuation
+    // and not a second scenario of this one, so the range is a point.
+    expect(equity!.scenarios).toBe(1);
+    expect(equity!.low).toBe(1_410_000_000);
     expect(equity!.high).toBe(1_410_000_000);
 
     expect(view.evidence.claims).toBeGreaterThan(0);
@@ -453,6 +466,20 @@ describe.skipIf(!url)('web read models', () => {
 
     expect(view.runs.length).toBe(2);
     expect(view.runs[0]!.status).toBe('completed');
+  });
+
+  it('keeps showing the valuation when another calculation is recorded after it', async () => {
+    const before = (await companyPage(pool, companyId))!.valuation;
+    const { rows } = await pool.query<{ id: string }>(
+      `insert into valuation.calculation_runs
+         (subject_type, subject_id, method, engine, engine_version, input_snapshot, output)
+       values ('company', $1, 'ratios', 'ratios', '1.0.0', '{}',
+               '{"outputs":[{"code":"net_margin","name":"Net margin","value":0.25,"unit":"ratio"}]}')
+       returning id`,
+      [companyId],
+    );
+    expect((await companyPage(pool, companyId))!.valuation).toEqual(before);
+    await pool.query(`delete from valuation.calculation_runs where id = $1`, [rows[0]!.id]);
   });
 
   it('reaches the filing from a number on the page, both ways round', async () => {
@@ -514,8 +541,13 @@ describe.skipIf(!url)('web read models', () => {
     expect(changed.verdictTo).toBe('bullish');
 
     // The driver rests on the same claim_key in both versions, so it is not
-    // reported as new even though the claim row itself is a different row.
-    expect(changed.nodes.some((node) => node.key === `claim:${DRIVER_KEY}`)).toBe(false);
+    // reported as new even though the claim row itself is a different row. The
+    // risk on that claim is new, and must not be mistaken for the driver.
+    expect(
+      changed.nodes
+        .filter((node) => node.key === `claim:${DRIVER_KEY}`)
+        .map((node) => [node.change, node.nodeType]),
+    ).toEqual([['added', 'RISK']]);
 
     const conclusion = changed.nodes.find((node) => node.nodeType === 'CONCLUSION');
     expect(conclusion).toBeDefined();

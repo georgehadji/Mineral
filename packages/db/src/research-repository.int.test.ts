@@ -198,7 +198,7 @@ describe.skipIf(!url)('the module runtime', () => {
     );
     const document = await pool.query<{ id: string }>(
       `insert into evidence.documents (source_id, external_id, document_type, title, published_at)
-       values ($1, $2, '10-K', $3, now())
+       values ($1, $2, '10-K', $3, '2026-03-01Z')
        returning id`,
       [source.rows[0]!.id, externalId, `Annual report (test ${run})`],
     );

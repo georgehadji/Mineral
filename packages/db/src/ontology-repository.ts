@@ -10,6 +10,7 @@ import {
 import { inTransaction } from './client.ts';
 import { currentFactVersion, ensureFactDefinitions, upsertFact } from './facts.ts';
 import type { CalcFn } from './calc-client.ts';
+import { utcDay } from './visible.ts';
 
 /**
  * The supply chain (report J.11, brief section 17).
@@ -803,8 +804,10 @@ export async function recordProduction(pool: Pool, input: RecordProductionInput)
     const { rows } = await client.query<{ id: string }>(
       `insert into evidence.fact_versions
          (fact_id, numeric_value, unit, observed_at, extraction_method,
-          source_document_version_id, quote_excerpt, supersedes_version_id)
-       values ($1, $2::numeric, $3, now(), 'manual', $4, $5, $6)
+          source_document_version_id, quote_excerpt, supersedes_version_id, known_at)
+       values ($1, $2::numeric, $3, now(), 'manual', $4, $5, $6,
+               (select ${utcDay('d.published_at')} from evidence.document_versions dv
+                  join evidence.documents d on d.id = dv.document_id where dv.id = $4))
        returning id`,
       [
         factId,

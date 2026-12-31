@@ -160,7 +160,7 @@ describe.skipIf(!url)('verification', () => {
     );
     const document = await pool.query<{ id: string }>(
       `insert into evidence.documents (source_id, external_id, document_type, title, published_at)
-       values ($1, $2, '10-K', $3, now()) returning id`,
+       values ($1, $2, '10-K', $3, '2026-03-01Z') returning id`,
       [source.rows[0]!.id, `verify-test-${run}`, `Annual report (verify ${run})`],
     );
     documentId = document.rows[0]!.id;

@@ -2,6 +2,7 @@ import type { Pool } from 'pg';
 import type { UUID } from '@mineral/domain';
 import type { FailureReason } from './lease.ts';
 import { STAGES } from './pipeline.ts';
+import { utcDay } from './visible.ts';
 
 /**
  * Read models (report J.9).
@@ -176,6 +177,8 @@ export interface RunView {
   failure: FailureReason | null;
   claims: number;
   modules: { code: string; status: string; attempt: number; startedAt: string | null }[];
+  /** Rows a backdated run could not place in time, and so did not read. */
+  undated: { documents: number; facts: number };
   /** What came after the research, latest attempt of each. */
   stages: { stage: string; status: string; attempt: number; failure: FailureReason | null }[];
   thesisVersionId: UUID | null;
@@ -839,6 +842,7 @@ interface RunRow {
   completed_at: string | null;
   failure: FailureReason | null;
   claims: number;
+  undated: { documents: number; facts: number } | null;
   thesis_version_id: string | null;
 }
 
@@ -851,6 +855,7 @@ const RUN_SELECT = `
          r.requested_at::text, r.started_at::text, r.completed_at::text,
          case when r.status = 'failed' then coalesce(r.error->>'reason', 'internal') end as failure,
          (select count(*)::int from research.claims c where c.run_id = r.id) as claims,
+         (select s.manifest->'undated' from research.snapshots s where s.id = r.snapshot_id) as undated,
          (select tv.id from research.thesis_versions tv
            where tv.research_run_id = r.id order by tv.version_no desc limit 1)
            as thesis_version_id
@@ -904,6 +909,7 @@ async function attachModules(pool: Pool, rows: RunRow[]): Promise<RunView[]> {
     completedAt: row.completed_at,
     failure: row.failure,
     claims: row.claims,
+    undated: row.undated ?? { documents: 0, facts: 0 },
     modules: byRun.get(row.id) ?? [],
     stages: STAGES.flatMap((stage) =>
       stageRows
@@ -1060,7 +1066,7 @@ export async function claimDetail(pool: Pool, claimId: UUID): Promise<ClaimDetai
     `select ce.id, ce.evidence_role, ce.support_strength::text, ce.quote_excerpt,
             ce.chunk_id, dc.chunk_index, dc.page_no, dc.section_path,
             ce.document_version_id, d.id as document_id, d.title, d.document_type,
-            d.external_id, d.canonical_url, d.published_at::text,
+            d.external_id, d.canonical_url, ${utcDay('d.published_at')}::text as published_at,
             s.source_name, s.source_tier,
             ce.fact_version_id, fd.code as fact_code,
             fv.numeric_value::float8 as fact_value, fv.unit as fact_unit
@@ -1198,7 +1204,7 @@ export async function documentPage(
             dv.storage_uri, dv.byte_size::text, dv.mime_type,
             coalesce(length(dv.raw_text), 0) as raw_text_length,
             d.id as document_id, d.title, d.document_type, d.external_id,
-            d.canonical_url, d.published_at::text,
+            d.canonical_url, ${utcDay('d.published_at')}::text as published_at,
             s.source_name, s.source_tier, coalesce(d.publisher, s.publisher) as publisher,
             (select count(*)::int from research.claim_evidence ce
               where ce.document_version_id = dv.id) as citations

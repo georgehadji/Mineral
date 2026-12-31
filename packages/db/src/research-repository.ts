@@ -25,6 +25,7 @@ import { claimRun, describeFailure, finishRun, holdLease, renewRun, whileRenewin
 import { callModel } from './model-repository.ts';
 import { dailySpendCap, spentToday } from './spend-repository.ts';
 import { resolveCompany } from './identity-repository.ts';
+import { visibleAsOf } from './visible.ts';
 
 /**
  * The persistence half of the module runtime (report F, phase J.6).
@@ -210,71 +211,6 @@ export interface FrozenSnapshot {
   facts: ContextFact[];
 }
 
-async function loadChunks(pool: Pool, companyId: UUID): Promise<ContextChunk[]> {
-  const { rows } = await pool.query<{
-    chunk_id: string;
-    document_version_id: string;
-    title: string;
-    published_at: Date | null;
-    source_tier: number;
-    text_content: string;
-  }>(
-    `select dc.id as chunk_id, dc.document_version_id, d.title, d.published_at,
-            s.source_tier, dc.text_content
-       from evidence.document_subjects ds
-       join evidence.documents d on d.id = ds.document_id
-       join evidence.sources s on s.id = d.source_id
-       join lateral (
-         select dv.id from evidence.document_versions dv
-          where dv.document_id = d.id
-          order by dv.version_no desc
-          limit 1
-       ) latest on true
-       join evidence.document_chunks dc on dc.document_version_id = latest.id
-      where ds.entity_id = $1
-      order by d.published_at desc nulls last, dc.chunk_index`,
-    [companyId],
-  );
-  return rows.map((row) => ({
-    chunkId: row.chunk_id,
-    documentVersionId: row.document_version_id,
-    documentTitle: row.title,
-    publishedAt: row.published_at ? row.published_at.toISOString().slice(0, 10) : null,
-    sourceTier: row.source_tier,
-    text: row.text_content,
-  }));
-}
-
-async function loadFacts(pool: Pool, companyId: UUID): Promise<ContextFact[]> {
-  const { rows } = await pool.query<{
-    fact_version_id: string;
-    code: string;
-    label: string;
-    value: string;
-    unit: string | null;
-    period_end: string | null;
-  }>(
-    `select fv.id as fact_version_id, fd.code, fd.name as label,
-            coalesce(fv.numeric_value::text, fv.text_value, fv.boolean_value::text,
-                     fv.date_value::text, fv.json_value::text) as value,
-            fv.unit, f.period_end::text
-       from evidence.facts f
-       join evidence.fact_versions fv on fv.id = f.current_version_id
-       join evidence.fact_definitions fd on fd.id = f.fact_definition_id
-      where f.entity_id = $1 and fv.status = 'promoted'
-      order by fd.code, f.period_end desc nulls last`,
-    [companyId],
-  );
-  return rows.map((row) => ({
-    factVersionId: row.fact_version_id,
-    code: row.code,
-    label: row.label,
-    value: row.value,
-    unit: row.unit,
-    periodEnd: row.period_end,
-  }));
-}
-
 /**
  * Freezes what the run is allowed to see. The manifest holds ids only (I.14):
  * the bytes stay where they are, and the hash makes "the same inputs" a
@@ -285,7 +221,7 @@ export async function freezeSnapshot(
   companyId: UUID,
   asOfDate: string,
 ): Promise<FrozenSnapshot> {
-  const [chunks, facts] = await Promise.all([loadChunks(pool, companyId), loadFacts(pool, companyId)]);
+  const { chunks, facts, undated } = await visibleAsOf(pool, companyId, asOfDate);
 
   const manifest: SnapshotManifest = {
     subjectId: companyId,
@@ -300,7 +236,9 @@ export async function freezeSnapshot(
     `insert into research.snapshots (content_hash, manifest)
      values ($1, $2::jsonb)
      on conflict (content_hash) do nothing`,
-    [hash, JSON.stringify(manifest)],
+    // What was left out is a note for the reader. It is not part of the hash,
+    // because it is not something the run saw.
+    [hash, JSON.stringify({ ...manifest, undated })],
   );
   const { rows } = await pool.query<{ id: string }>(
     `select id from research.snapshots where content_hash = $1`,

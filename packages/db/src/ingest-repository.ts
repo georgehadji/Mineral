@@ -23,6 +23,7 @@ export interface IngestDocumentInput {
   canonicalUrl: string;
   documentType: string;
   title: string;
+  /** The day it was published. Stored as midnight UTC, whatever zone this runs in. */
   publishedAt?: string;
   /** Bytes exactly as fetched. Hashed unmodified. */
   content: string;
@@ -81,7 +82,7 @@ export async function ingestDocument(
       client,
       `insert into evidence.documents
          (source_id, canonical_url, external_id, document_type, title, publisher, published_at)
-       values ($1, $2, $3, $4, $5, $6, $7)
+       values ($1, $2, $3, $4, $5, $6, $7::date::timestamp at time zone 'UTC')
        on conflict (source_id, external_id) do nothing
        returning id`,
       [
@@ -224,6 +225,8 @@ export interface IngestXbrlFactsResult {
   unchanged: number;
   /** Previously current revisions displaced by a restatement. */
   superseded: number;
+  /** Earlier values recorded as history, never having been current here. */
+  historical: number;
   /** What the promoted revisions are entitled to be called. */
   epistemicStatus: EpistemicStatus;
 }
@@ -231,9 +234,13 @@ export interface IngestXbrlFactsResult {
 /**
  * XBRL numbers go straight to promoted: they are the filer's own structured
  * submission, read deterministically, so no model proposes and no validator
- * is needed. A value that already matches the current revision writes nothing,
- * which is what makes re-ingestion idempotent; a value that differs supersedes
- * rather than overwrites.
+ * is needed. A value that is already on record writes nothing, which is what
+ * makes re-ingestion idempotent; a value that differs supersedes rather than
+ * overwrites.
+ *
+ * Candidates for one observable are its history, in the order the filings came
+ * out. The last becomes current. The ones before it are what a run dated
+ * between two filings has to see, so they are kept as superseded revisions.
  */
 export async function ingestXbrlFacts(
   pool: Pool,
@@ -251,44 +258,79 @@ export async function ingestXbrlFacts(
     let promoted = 0;
     let unchanged = 0;
     let superseded = 0;
+    let historical = 0;
 
+    const histories = new Map<string, XbrlFactCandidate[]>();
     for (const candidate of input.candidates) {
-      const definitionId = definitionIds.get(candidate.code);
-      if (!definitionId) throw new Error(`no fact definition for code ${candidate.code}`);
+      const { code, periodStart = '', periodEnd = '', asOfDate = '' } = candidate;
+      const key = [code, periodStart, periodEnd, asOfDate].join('|');
+      histories.set(key, [...(histories.get(key) ?? []), candidate]);
+    }
 
-      const factId = await upsertFact(client, input.companyEntityId, definitionId, candidate);
-      const current = await currentFactVersion(client, factId, candidate.value);
-      if (current?.same) {
-        unchanged += 1;
-        continue;
+    for (const history of histories.values()) {
+      history.sort((a, b) => a.filedAt.localeCompare(b.filedAt));
+      const { code } = history[0]!;
+      const definitionId = definitionIds.get(code);
+      if (!definitionId) throw new Error(`no fact definition for code ${code}`);
+
+      const factId = await upsertFact(client, input.companyEntityId, definitionId, history[0]!);
+      const current = await currentFactVersion(client, factId, history.at(-1)!.value);
+      // The current revision answers only for the last entry. A value may have
+      // been current twice, so every other revision answers for one entry too.
+      const spoken: UUID[] = current ? [current.id] : [];
+
+      for (const [index, candidate] of history.entries()) {
+        const last = index === history.length - 1;
+        const found = last
+          ? current?.same && current.id
+          : await supersededVersion(client, factId, candidate, spoken);
+        if (found) {
+          spoken.push(found);
+          // A revision recorded before its first filing was known carries a
+          // later date, or none.
+          await client.query(
+            `update evidence.fact_versions set known_at = $2::date
+              where id = $1 and known_at is distinct from $2::date`,
+            [found, candidate.filedAt],
+          );
+          unchanged += 1;
+          continue;
+        }
+
+        const { rows } = await client.query<{ id: string }>(
+          `insert into evidence.fact_versions
+             (fact_id, numeric_value, unit, currency, observed_at,
+              source_document_version_id, extraction_method, known_at, status)
+           values ($1, $2::numeric, $3, $4, now(), $5, 'xbrl', $6::date, $7)
+           returning id`,
+          [
+            factId,
+            String(candidate.value),
+            candidate.unit,
+            candidate.currency ?? null,
+            filingVersions.get(candidate.accession) ?? input.fallbackDocumentVersionId,
+            candidate.filedAt,
+            last ? 'candidate' : 'superseded',
+          ],
+        );
+        const versionId = rows[0]?.id;
+        if (!versionId) throw new Error(`could not write a revision for fact ${factId}`);
+        if (!last) {
+          spoken.push(versionId);
+          historical += 1;
+          continue;
+        }
+        await client.query(`select evidence.promote_fact_version($1, 'system')`, [versionId]);
+        promoted += 1;
+        if (current) superseded += 1;
       }
-
-      const { rows } = await client.query<{ id: string }>(
-        `insert into evidence.fact_versions
-           (fact_id, numeric_value, unit, currency, observed_at,
-            source_document_version_id, extraction_method)
-         values ($1, $2::numeric, $3, $4, now(), $5, 'xbrl')
-         returning id`,
-        [
-          factId,
-          String(candidate.value),
-          candidate.unit,
-          candidate.currency ?? null,
-          filingVersions.get(candidate.accession) ?? input.fallbackDocumentVersionId,
-        ],
-      );
-      const versionId = rows[0]?.id;
-      if (!versionId) throw new Error(`could not write a revision for fact ${factId}`);
-
-      await client.query(`select evidence.promote_fact_version($1, 'system')`, [versionId]);
-      promoted += 1;
-      if (current) superseded += 1;
     }
 
     return {
       promoted,
       unchanged,
       superseded,
+      historical,
       epistemicStatus: factEpistemicStatus({
         extractionMethod: 'xbrl',
         sourceTier: EDGAR_SOURCE.sourceTier,
@@ -296,6 +338,24 @@ export async function ingestXbrlFacts(
       }),
     };
   });
+}
+
+/** The stored revision that already records an earlier value, if there is one. */
+async function supersededVersion(
+  client: PoolClient,
+  factId: UUID,
+  candidate: XbrlFactCandidate,
+  except: readonly UUID[],
+): Promise<UUID | undefined> {
+  const { rows } = await client.query<{ id: string }>(
+    `select id from evidence.fact_versions
+      where fact_id = $1 and numeric_value = $2::numeric(38,12) and status = 'superseded'
+        and id <> all($3::uuid[])
+      order by (known_at is not distinct from $4::date) desc, version_no
+      limit 1`,
+    [factId, String(candidate.value), except, candidate.filedAt],
+  );
+  return rows[0]?.id;
 }
 
 /** Newest stored version of each filing, so a fact cites the filing itself. */

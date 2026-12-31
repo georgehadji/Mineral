@@ -5,10 +5,10 @@ import { resolveCompany } from './identity-repository.ts';
 import { ingestDocument, ingestXbrlFacts } from './ingest-repository.ts';
 import {
   COMPANY_FACTS_DOCUMENT_TYPE,
+  companyFactsHistory,
   companyFactsUrl,
   fetchEdgar,
   htmlToText,
-  parseCompanyFacts,
   parseSubmissions,
   submissionsUrl,
 } from '@mineral/ingest';
@@ -92,7 +92,7 @@ try {
     chunk: false,
     subjectEntityId: company.companyId,
   });
-  const candidates = parseCompanyFacts(JSON.parse(companyFacts.body), { since });
+  const candidates = companyFactsHistory(JSON.parse(companyFacts.body), { since });
   const facts = await ingestXbrlFacts(pool, {
     companyEntityId: company.companyId,
     candidates,
@@ -104,7 +104,7 @@ try {
   );
   console.log(
     `  facts: ${facts.promoted} promoted ${facts.epistemicStatus}, ` +
-      `${facts.unchanged} unchanged, ${facts.superseded} superseded`,
+      `${facts.unchanged} unchanged, ${facts.superseded} superseded, ${facts.historical} earlier values`,
   );
 } finally {
   await pool.end();

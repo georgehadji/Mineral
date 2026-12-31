@@ -8,6 +8,7 @@ import {
   type VerificationVerdict,
 } from '@mineral/research';
 import { inTransaction } from './client.ts';
+import { utcDay } from './visible.ts';
 
 /**
  * Verification (report J.7). It reads what a run wrote, applies the
@@ -69,7 +70,7 @@ async function loadClaims(pool: Pool, runId: UUID): Promise<VerifiableClaim[]> {
             fv.unit as fact_unit, fv.currency as fact_currency,
             -- What the cited evidence is about: the cited fact's own period
             -- first, then the publication date of the cited filing.
-            coalesce(f.period_end::text, f.as_of_date::text, d.published_at::text) as period_end
+            coalesce(f.period_end::text, f.as_of_date::text, ${utcDay('d.published_at')}::text) as period_end
        from research.claims c
        left join research.claim_evidence ce on ce.claim_id = c.id
        left join evidence.document_chunks dc on dc.id = ce.chunk_id

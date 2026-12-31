@@ -49,6 +49,12 @@ export default async function RunPage({
         {run.startedAt ? ` · started ${stamp(run.startedAt)}` : ''}
         {run.completedAt ? ` · finished ${stamp(run.completedAt)}` : ''}
       </p>
+      {run.undated.documents + run.undated.facts > 0 && (
+        <p className="sub">
+          Left out because their date is unknown: {run.undated.documents} documents and{' '}
+          {run.undated.facts} figures.
+        </p>
+      )}
       {running && <p className="sub">Refreshing every few seconds.</p>}
 
       {run.thesisVersionId && (

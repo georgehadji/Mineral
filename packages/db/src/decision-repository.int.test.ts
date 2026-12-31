@@ -326,8 +326,8 @@ describe.skipIf(!url)('the decision layer', () => {
         const { rows } = await client.query<{ id: string }>(
           `insert into evidence.fact_versions
              (fact_id, numeric_value, unit, currency, observed_at, extraction_method,
-              source_document_version_id)
-           values ($1, $2::numeric, 'USD', 'USD', now(), 'xbrl', $3)
+              source_document_version_id, known_at)
+           values ($1, $2::numeric, 'USD', 'USD', now(), 'xbrl', $3, '2026-03-01')
            returning id`,
           [factId, String(value), documentVersionId],
         );
@@ -369,7 +369,7 @@ describe.skipIf(!url)('the decision layer', () => {
     );
     const document = await pool.query<{ id: string }>(
       `insert into evidence.documents (source_id, external_id, document_type, title, published_at)
-       values ($1, $2, '10-K', $3, now()) returning id`,
+       values ($1, $2, '10-K', $3, '2026-03-01Z') returning id`,
       [source.rows[0]!.id, `decide-test-${run}`, `Annual report (decide ${run})`],
     );
     await pool.query(
@@ -722,6 +722,10 @@ describe.skipIf(!url)('the decision layer', () => {
         )
       ).rows.map((row) => row.code);
     expect(await members(result.scenarioId!)).toEqual(Object.keys(partial).sort());
+  });
+
+  it('gives a run dated before the filing nothing from it', async () => {
+    await expect(research('2019-06-30', firstTransport)).rejects.toThrow(/nothing to research/);
   });
 
   describe('the pipeline', () => {

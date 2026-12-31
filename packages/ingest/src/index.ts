@@ -14,6 +14,7 @@ export {
 export {
   XBRL_CONCEPTS,
   FACT_DEFINITIONS,
+  companyFactsHistory,
   parseCompanyFacts,
   type XbrlConcept,
   type XbrlFactCandidate,

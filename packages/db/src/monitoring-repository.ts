@@ -14,6 +14,7 @@ import {
   type ValuationDrift,
   type ValuationMove,
 } from '@mineral/monitoring';
+import { utcDay } from './visible.ts';
 
 /**
  * Monitoring (report J.10). It reads the latest thesis, works out what has
@@ -149,7 +150,7 @@ async function loadNewSources(pool: Pool, companyId: UUID, thesis: ThesisState):
   }>(
     `select dv.id as document_version_id, d.id as document_id, d.document_type, d.title,
             dv.version_no, s.source_tier,
-            d.published_at::text, dv.captured_at::text
+            ${utcDay('d.published_at')}::text as published_at, dv.captured_at::text
        from evidence.document_versions dv
        join evidence.documents d on d.id = dv.document_id
        join evidence.document_subjects ds on ds.document_id = d.id and ds.entity_id = $1

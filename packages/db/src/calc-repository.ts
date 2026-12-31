@@ -99,6 +99,7 @@ export async function recordCalculation(
       };
     }
 
+    const knownAt = await inputsKnownAt(client, input);
     const definitionIds = await ensureFactDefinitions(
       client,
       response.outputs.map((output) => ({
@@ -133,14 +134,15 @@ export async function recordCalculation(
       } else {
         const { rows } = await client.query<{ id: string }>(
           `insert into evidence.fact_versions
-             (fact_id, numeric_value, unit, currency, observed_at, extraction_method)
-           values ($1, $2::numeric, $3, $4, now(), 'calculated')
+             (fact_id, numeric_value, unit, currency, observed_at, extraction_method, known_at)
+           values ($1, $2::numeric, $3, $4, now(), 'calculated', $5::date)
            returning id`,
           [
             factId,
             String(output.value),
             output.unit,
             output.unit === response.currency ? response.currency : null,
+            knownAt,
           ],
         );
         const written = rows[0]?.id;
@@ -205,6 +207,25 @@ async function insertRun(client: PoolClient, input: RecordCalculationInput): Pro
   const id = rows[0]?.id;
   if (!id) throw new Error('could not record the calculation run');
   return id;
+}
+
+/**
+ * The day a result could first have been worked out: when the last of its
+ * inputs became known, and not before the date of the run that made the
+ * assumptions in it. Null when any input's day is unknown.
+ */
+async function inputsKnownAt(client: PoolClient, input: RecordCalculationInput): Promise<string | null> {
+  const { rows } = await client.query<{ known_at: string | null }>(
+    `select case when bool_or(fv.known_at is null) then null
+                 else greatest(max(fv.known_at),
+                               (select as_of_date from research.runs where id = $2)) end::text as known_at
+       from evidence.fact_versions fv where fv.id = any($1::uuid[])`,
+    [
+      [...Object.values(input.inputFactVersions ?? {}), ...Object.values(input.supportingFactVersions ?? {})],
+      input.inputAssumptionVersions ? (input.researchRunId ?? null) : null,
+    ],
+  );
+  return rows[0]?.known_at ?? null;
 }
 
 /** Queryable lineage: which revisions fed the run, whatever it produced. */

@@ -151,7 +151,11 @@ interface ProposalRow extends PolicyInput {
  * join is inner on purpose: a proposal with no source claim has no run to
  * belong to, and the runtime refuses to write one in the first place.
  */
-async function loadProposals(pool: Pool, runId: UUID, again = false): Promise<ProposalRow[]> {
+/**
+ * Approved ones too: approval is recorded before the valuation and the thesis,
+ * and a decision that failed after it has to find them when it is retried.
+ */
+async function loadProposals(pool: Pool, runId: UUID): Promise<ProposalRow[]> {
   const { rows } = await pool.query<{
     id: string;
     assumption_id: string;
@@ -171,9 +175,9 @@ async function loadProposals(pool: Pool, runId: UUID, again = false): Promise<Pr
        from valuation.assumption_versions av
        join valuation.assumptions a on a.id = av.assumption_id
        join research.claims c on c.id = av.source_claim_id
-      where c.run_id = $1 and av.status = any($2::text[])
+      where c.run_id = $1 and av.status in ('proposed', 'approved')
       order by a.id, av.version_no desc`,
-    [runId, again ? ['proposed', 'approved'] : ['proposed']],
+    [runId],
   );
   return rows.map((row) => ({
     assumptionVersionId: row.id,
@@ -698,7 +702,7 @@ export async function decide(pool: Pool, input: DecideInput): Promise<DecideResu
     };
   }
 
-  const proposals = await loadProposals(pool, input.runId, input.again);
+  const proposals = await loadProposals(pool, input.runId);
   const decisions = await step('assumption-policy', async () => {
     const verdicts = applyPolicy(proposals);
     await recordPolicy(pool, proposals, verdicts);

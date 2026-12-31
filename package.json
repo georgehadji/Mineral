@@ -19,6 +19,7 @@
     "calc": "node --env-file-if-exists=.env packages/db/src/calc-cli.ts",
     "ask": "node --env-file-if-exists=.env packages/db/src/ask-cli.ts",
     "research": "node --env-file-if-exists=.env packages/db/src/research-cli.ts",
+    "pipeline": "node --env-file-if-exists=.env packages/db/src/pipeline-cli.ts",
     "verify": "node --env-file-if-exists=.env packages/db/src/verify-cli.ts",
     "decide": "node --env-file-if-exists=.env packages/db/src/decide-cli.ts",
     "monitor": "node --env-file-if-exists=.env packages/db/src/monitor-cli.ts",

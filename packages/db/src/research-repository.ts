@@ -21,6 +21,7 @@ import {
   type ResearchContext,
 } from '@mineral/research';
 import { inTransaction } from './client.ts';
+import { claimRun, describeFailure, finishRun, holdLease, renewRun, whileRenewing, type Lease } from './lease.ts';
 import { callModel } from './model-repository.ts';
 import { dailySpendCap, spentToday } from './spend-repository.ts';
 import { resolveCompany } from './identity-repository.ts';
@@ -78,7 +79,8 @@ export interface RunResearchResult {
   runId: UUID;
   snapshotId: UUID;
   snapshotHash: string;
-  status: 'completed' | 'failed';
+  /** `running` when another process is on it and this call started nothing. */
+  status: 'completed' | 'running';
   modules: ModuleOutcome[];
   claimCount: number;
   assumptionCount: number;
@@ -87,8 +89,8 @@ export interface RunResearchResult {
 }
 
 export class ResearchRunError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = 'ResearchRunError';
   }
 }
@@ -338,6 +340,7 @@ function checkCitations(
   output: ModuleOutput,
   chunks: Map<string, ContextChunk>,
   factIds: Set<string>,
+  upstream: ReadonlySet<string>,
 ): { kept: ModuleOutput; rejected: RejectedClaim[] } {
   const rejected: RejectedClaim[] = [];
 
@@ -368,10 +371,11 @@ function checkCitations(
 
   // What rested on a dropped claim goes with it. An assumption or a site whose
   // finding was thrown away is exactly the orphan the source_claim_key exists
-  // to make impossible.
+  // to make impossible. An assumption may also rest on a finding the module was
+  // given, which is stored already; a site may not (see validateOutput).
   const surviving = new Set(claims.map((claim) => claim.claim_key));
   const assumptions = output.assumptions.filter((proposal) => {
-    if (surviving.has(proposal.source_claim_key)) return true;
+    if (surviving.has(proposal.source_claim_key) || upstream.has(proposal.source_claim_key)) return true;
     rejected.push({
       claimKey: proposal.source_claim_key,
       reason: `${code}: assumption ${proposal.code} dropped with the claim it rested on`,
@@ -458,6 +462,8 @@ async function persistAssumptions(
   client: PoolClient,
   params: {
     runId: UUID;
+    /** This module's run, then those of the modules it was given claims from. */
+    moduleRunIds: UUID[];
     companyId: UUID;
     output: ModuleOutput;
     proposedBy: 'llm' | 'system';
@@ -466,8 +472,10 @@ async function persistAssumptions(
 ): Promise<number> {
   for (const proposal of params.output.assumptions) {
     const { rows: claims } = await client.query<{ id: string }>(
-      `select id from research.claims where run_id = $1 and claim_key = $2 order by id limit 1`,
-      [params.runId, proposal.source_claim_key],
+      `select id from research.claims
+        where run_id = $1 and claim_key = $2 and module_run_id = any($3::uuid[])
+        order by array_position($3::uuid[], module_run_id) limit 1`,
+      [params.runId, proposal.source_claim_key, params.moduleRunIds],
     );
     const sourceClaimId = claims[0]?.id;
     if (!sourceClaimId) {
@@ -514,11 +522,11 @@ function contextFor(
   subject: ResearchContext['subject'],
   asOfDate: string,
   requires: readonly string[],
-  outputs: Map<string, ModuleOutput>,
+  outputs: Outputs,
 ): ResearchContext {
   const upstream: Record<string, ContextClaimList> = {};
   for (const dep of requires) {
-    upstream[dep] = (outputs.get(dep)?.claims ?? []).map((claim) => ({
+    upstream[dep] = (outputs.get(dep)?.output.claims ?? []).map((claim) => ({
       claimKey: claim.claim_key,
       statement: claim.statement,
       status: claim.status,
@@ -527,9 +535,27 @@ function contextFor(
   return { subject, asOfDate, chunks: snapshot.chunks, facts: snapshot.facts, upstream };
 }
 
+/** What each finished module concluded, and the module run its claims are under. */
+type Outputs = Map<string, { moduleRunId: UUID; output: ModuleOutput }>;
+
 type ContextClaimList = ResearchContext['upstream'][string];
 
-async function nextAttempt(pool: Pool, runId: UUID, moduleDefinitionId: UUID): Promise<number> {
+/** The modules an earlier attempt at this run finished, and so already paid for. */
+async function finishedModules(pool: Pool, runId: UUID): Promise<Outputs> {
+  const { rows } = await pool.query<{ id: string; code: string; output: unknown }>(
+    `select distinct on (md.code) mr.id, md.code, mr.output
+       from research.module_runs mr
+       join research.module_definitions md on md.id = mr.module_definition_id
+      where mr.run_id = $1 and mr.status = 'completed'
+      order by md.code, mr.attempt desc`,
+    [runId],
+  );
+  return new Map(
+    rows.map((row) => [row.code, { moduleRunId: row.id, output: ModuleOutputSchema.parse(row.output) }]),
+  );
+}
+
+async function nextAttempt(pool: PoolClient, runId: UUID, moduleDefinitionId: UUID): Promise<number> {
   const { rows } = await pool.query<{ attempt: number }>(
     `select coalesce(max(attempt), 0) + 1 as attempt
        from research.module_runs where run_id = $1 and module_definition_id = $2`,
@@ -547,15 +573,10 @@ export class RunRefusedError extends Error {
   }
 }
 
-/**
- * Counts and decides inside the transaction that creates the run. The lock is
- * per person, so two clicks at the limit are answered one after the other.
- */
-async function admit(client: PoolClient, userId: UUID | undefined, limits: RunLimits): Promise<void> {
-  if (!userId) throw new ResearchRunError('a limited run needs a requester');
-  await client.query(`select pg_advisory_xact_lock(hashtext('research.runs'), hashtext($1))`, [userId]);
+/** Counts and decides, under the lock `runResearch` takes for the requester. */
+async function admit(client: PoolClient, userId: UUID, limits: RunLimits): Promise<void> {
   const { rows } = await client.query<{ active: number; today: number }>(
-    `select count(*) filter (where status = 'running')::int as active,
+    `select count(*) filter (where status = 'running' and lease_expires_at > now())::int as active,
             count(*) filter (where requested_at >= date_trunc('day', now(), 'UTC'))::int as today
        from research.runs where user_id = $1`,
     [userId],
@@ -602,69 +623,80 @@ export async function runResearch(pool: Pool, input: RunResearchInput): Promise<
     snapshot.hash,
   ].join('|');
 
-  const existing = await pool.query<{ id: string; status: string }>(
-    `select id, status from research.runs where idempotency_key = $1`,
-    [idempotencyKey],
-  );
-  if (existing.rows[0]?.status === 'completed') {
-    const runId = existing.rows[0].id;
-    input.onStart?.(runId);
-    const { rows } = await pool.query<{ claims: string; assumptions: string }>(
-      `select (select count(*) from research.claims where run_id = $1)::text as claims,
-              (select count(*) from valuation.assumption_versions av
+  const lease = await inTransaction(pool, async (client) => {
+    if (input.limits) {
+      if (!input.userId) throw new ResearchRunError('a limited run needs a requester');
+      // Per person, so two clicks are answered one after the other: the second
+      // finds the run the first created and joins it.
+      await client.query(`select pg_advisory_xact_lock(hashtext('research.runs'), hashtext($1))`, [
+        input.userId,
+      ]);
+      const { rowCount } = await client.query(
+        `select 1 from research.runs where idempotency_key = $1
+            and (status = 'completed' or (status = 'running' and lease_expires_at > now()))`,
+        [idempotencyKey],
+      );
+      if (rowCount) return null;
+      await admit(client, input.userId, input.limits);
+    }
+    return claimRun(client, {
+      companyId: subject.companyId,
+      recipeId,
+      asOfDate,
+      depth: input.recipe.depth,
+      snapshotId: snapshot.id,
+      idempotencyKey,
+      userId: input.userId ?? null,
+    });
+  });
+
+  if (!lease) {
+    const { rows } = await pool.query<{ id: string; status: string; claims: number; assumptions: number }>(
+      `select r.id, r.status,
+              (select count(*)::int from research.claims where run_id = r.id) as claims,
+              (select count(*)::int from valuation.assumption_versions av
                  join research.claims c on c.id = av.source_claim_id
-                where c.run_id = $1)::text as assumptions`,
-      [runId],
+                where c.run_id = r.id) as assumptions
+         from research.runs r where r.idempotency_key = $1`,
+      [idempotencyKey],
     );
+    const existing = rows[0];
+    if (!existing || existing.status === 'cancelled') {
+      throw new ResearchRunError(`the run for ${subject.legalName} as of ${asOfDate} was cancelled`);
+    }
+    input.onStart?.(existing.id);
     return {
-      runId,
+      runId: existing.id,
       snapshotId: snapshot.id,
       snapshotHash: snapshot.hash,
-      status: 'completed',
+      status: existing.status === 'completed' ? 'completed' : 'running',
       modules: [],
-      claimCount: Number(rows[0]?.claims ?? 0),
-      assumptionCount: Number(rows[0]?.assumptions ?? 0),
+      claimCount: existing.claims,
+      assumptionCount: existing.assumptions,
       reused: true,
     };
   }
 
-  const runId = await inTransaction(pool, async (client) => {
-    if (input.limits) await admit(client, input.userId, input.limits);
-    if (existing.rows[0]) return existing.rows[0].id;
-    const { rows } = await client.query<{ id: string }>(
-      `insert into research.runs
-         (subject_type, subject_id, recipe_id, as_of_date, depth_mode, status,
-          snapshot_id, idempotency_key, started_at, user_id)
-       values ('company', $1, $2, $3, $4, 'running', $5, $6, now(), $7)
-       returning id`,
-      [
-        subject.companyId,
-        recipeId,
-        asOfDate,
-        input.recipe.depth,
-        snapshot.id,
-        idempotencyKey,
-        input.userId ?? null,
-      ],
-    );
-    return rows[0]?.id;
-  });
-  if (!runId) throw new ResearchRunError('could not create the run');
+  const { runId } = lease;
   input.onStart?.(runId);
 
   const chunkIndex = new Map(snapshot.chunks.map((c) => [c.chunkId, c]));
   const factIds = new Set(snapshot.facts.map((f) => f.factVersionId));
-  const outputs = new Map<string, ModuleOutput>();
   const outcomes: ModuleOutcome[] = [];
 
-  try {
+  const runModules = async () => {
+    const outputs = lease.attempt > 1 ? await finishedModules(pool, runId) : new Map();
     for (const level of dag.levels) {
-      const results = await Promise.all(
-        level.map((code) =>
-          step(`module:${code}`, () =>
+      // Settled, not all: a neighbour's failure does not make the answers still
+      // on their way free, and a retry resumes from whatever was kept.
+      const settled = await Promise.allSettled(
+        level.map(async (code): Promise<ModuleOutcome> => {
+          const done = outputs.get(code);
+          if (done) return outcomeOf(code, done.moduleRunId, done.output);
+          const { outcome, output } = await step(`module:${code}`, () =>
             runModule({
               pool,
-              runId,
+              lease,
               subject,
               asOfDate,
               code,
@@ -675,27 +707,26 @@ export async function runResearch(pool: Pool, input: RunResearchInput): Promise<
               outputs,
               input,
             }),
-          ),
-        ),
+          );
+          outputs.set(code, { moduleRunId: outcome.moduleRunId, output });
+          return outcome;
+        }),
       );
-      for (const result of results) {
-        outcomes.push(result.outcome);
-        outputs.set(result.outcome.code, result.output);
+      for (const result of settled) {
+        if (result.status === 'rejected') throw result.reason;
+        outcomes.push(result.value);
       }
     }
+  };
+
+  try {
+    await whileRenewing(() => renewRun(pool, lease), runModules);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    await pool.query(
-      `update research.runs set status = 'failed', completed_at = now(), error = $2::jsonb where id = $1`,
-      [runId, JSON.stringify({ message })],
-    );
+    // Losing the lease here means the run is someone else's to report on.
+    await finishRun(pool, lease, 'failed', describeFailure(error)).catch(() => {});
     throw error;
   }
-
-  await pool.query(
-    `update research.runs set status = 'completed', completed_at = now() where id = $1`,
-    [runId],
-  );
+  await finishRun(pool, lease, 'completed');
 
   return {
     runId,
@@ -709,9 +740,17 @@ export async function runResearch(pool: Pool, input: RunResearchInput): Promise<
   };
 }
 
+const outcomeOf = (code: string, moduleRunId: UUID, output: ModuleOutput): ModuleOutcome => ({
+  code,
+  moduleRunId,
+  status: 'completed',
+  claimCount: output.claims.length,
+  assumptionCount: output.assumptions.length,
+});
+
 interface RunModuleParams {
   pool: Pool;
-  runId: UUID;
+  lease: Lease;
   subject: ResearchContext['subject'];
   asOfDate: string;
   code: string;
@@ -719,14 +758,15 @@ interface RunModuleParams {
   snapshot: FrozenSnapshot;
   chunkIndex: Map<string, ContextChunk>;
   factIds: Set<string>;
-  outputs: Map<string, ModuleOutput>;
+  outputs: Outputs;
   input: RunResearchInput;
 }
 
 async function runModule(
   params: RunModuleParams,
 ): Promise<{ outcome: ModuleOutcome; output: ModuleOutput }> {
-  const { pool, runId, code } = params;
+  const { pool, lease, code } = params;
+  const { runId } = lease;
   const decl = MODULES_BY_CODE.get(code);
   const impl = IMPLEMENTATIONS_BY_CODE.get(code);
   if (!decl || !impl) throw new ResearchRunError(`no implementation for module ${code}`);
@@ -749,16 +789,18 @@ async function runModule(
     upstream: Object.keys(context.upstream),
   };
 
-  const attempt = await nextAttempt(pool, runId, moduleDefinitionId);
-  const { rows } = await pool.query<{ id: string }>(
-    `insert into research.module_runs
-       (run_id, module_definition_id, prompt_version_id, status, attempt, context_manifest, started_at)
-     values ($1, $2, $3, 'running', $4, $5::jsonb, now())
-     returning id`,
-    [runId, moduleDefinitionId, promptVersionId, attempt, JSON.stringify(contextManifest)],
-  );
-  const moduleRunId = rows[0]?.id;
-  if (!moduleRunId) throw new ResearchRunError(`could not start module run for ${code}`);
+  const moduleRunId = await inTransaction(pool, async (client) => {
+    await holdLease(client, lease);
+    const attempt = await nextAttempt(client, runId, moduleDefinitionId);
+    const { rows } = await client.query<{ id: string }>(
+      `insert into research.module_runs
+         (run_id, module_definition_id, prompt_version_id, status, attempt, context_manifest, started_at)
+       values ($1, $2, $3, 'running', $4, $5::jsonb, now())
+       returning id`,
+      [runId, moduleDefinitionId, promptVersionId, attempt, JSON.stringify(contextManifest)],
+    );
+    return rows[0]!.id;
+  });
 
   try {
     const ask: Parameters<ModuleImpl['run']>[1] = async (request) => {
@@ -781,10 +823,12 @@ async function runModule(
       raw,
       params.chunkIndex,
       params.factIds,
+      new Set(Object.values(context.upstream).flatMap((claims) => claims.map((c) => c.claimKey))),
     );
 
     const author = decl.kind === 'deterministic' ? 'system' : 'llm';
     await inTransaction(pool, async (client) => {
+      await holdLease(client, lease);
       await persistClaims(client, {
         runId,
         moduleRunId,
@@ -795,6 +839,10 @@ async function runModule(
       });
       await persistAssumptions(client, {
         runId,
+        moduleRunIds: [
+          moduleRunId,
+          ...decl.requires.flatMap((dep) => params.outputs.get(dep)?.moduleRunId ?? []),
+        ],
         companyId: params.subject.companyId,
         output,
         proposedBy: author,
@@ -812,25 +860,18 @@ async function runModule(
     });
 
     return {
-      outcome: {
-        code,
-        moduleRunId,
-        status: 'completed',
-        claimCount: output.claims.length,
-        assumptionCount: output.assumptions.length,
-        rejected,
-      },
+      outcome: { ...outcomeOf(code, moduleRunId, output), rejected },
       output,
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const failure = describeFailure(error);
     await pool.query(
       `update research.module_runs
           set status = 'failed', completed_at = now(), error = $2::jsonb
-        where id = $1`,
-      [moduleRunId, JSON.stringify({ message })],
+        where id = $1 and status = 'running'`,
+      [moduleRunId, JSON.stringify(failure)],
     );
-    throw new ResearchRunError(`module ${code} failed: ${message}`);
+    throw new ResearchRunError(`module ${code} failed: ${failure.message}`, { cause: error });
   }
 }
 

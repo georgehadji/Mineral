@@ -2,11 +2,10 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { companyPage, type ThesisNodeView } from '@mineral/db';
 import { pool } from '../../../lib/pool';
-import type { RunRefusal } from '@mineral/research';
 import { currentViewer } from '../../../lib/session';
 import { startRun } from '../../../lib/actions';
 import { day, exact, isUuid, measure, pct, ratio, stamp } from '../../../lib/format';
-import { Status, Verdict } from '../../ui';
+import { Refusal, Status, Verdict } from '../../ui';
 
 const GROUPS: [string, string][] = [
   ['CONCLUSION', 'Conclusions'],
@@ -38,13 +37,6 @@ function Anchor({ node }: { node: ThesisNodeView }) {
   }
   return <a href="#valuation">the valuation run</a>;
 }
-
-/** Fixed wording per code: the address bar never supplies the text. */
-const REFUSED: Record<RunRefusal, string> = {
-  run_active: 'You already have a run going. Start another when it finishes.',
-  daily_runs: 'You have started as many runs as one person may today. The count resets at 00:00 UTC.',
-  daily_budget: "Today's model budget is spent. It resets at 00:00 UTC.",
-};
 
 export default async function CompanyPage({
   params,
@@ -317,9 +309,7 @@ export default async function CompanyPage({
       )}
 
       <h2 id="runs">Runs</h2>
-      {refused && Object.hasOwn(REFUSED, refused) && (
-        <p className="error">{REFUSED[refused as RunRefusal]}</p>
-      )}
+      <Refusal code={refused} />
       {viewer ? (
         <form action={startRun} className="inline">
           <input type="hidden" name="companyId" value={company.companyId} />

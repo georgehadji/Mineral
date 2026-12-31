@@ -1,5 +1,7 @@
 import type { Pool } from 'pg';
 import type { UUID } from '@mineral/domain';
+import type { FailureReason } from './lease.ts';
+import { STAGES } from './pipeline.ts';
 
 /**
  * Read models (report J.9).
@@ -170,9 +172,12 @@ export interface RunView {
   requestedAt: string;
   startedAt: string | null;
   completedAt: string | null;
-  error: unknown;
+  /** Why it failed, as a code. The full message stays with the operator. */
+  failure: FailureReason | null;
   claims: number;
   modules: { code: string; status: string; attempt: number; startedAt: string | null }[];
+  /** What came after the research, latest attempt of each. */
+  stages: { stage: string; status: string; attempt: number; failure: FailureReason | null }[];
   thesisVersionId: UUID | null;
 }
 
@@ -832,14 +837,19 @@ interface RunRow {
   requested_at: string;
   started_at: string | null;
   completed_at: string | null;
-  error: unknown;
+  failure: FailureReason | null;
   claims: number;
   thesis_version_id: string | null;
 }
 
 const RUN_SELECT = `
-  select r.id, r.subject_id, r.as_of_date::text, r.status, r.depth_mode,
-         r.requested_at::text, r.started_at::text, r.completed_at::text, r.error,
+  select r.id, r.subject_id, r.as_of_date::text,
+         -- Nobody has renewed the lease, so nobody is working on it.
+         case when r.status = 'running' and coalesce(r.lease_expires_at <= now(), true)
+              then 'interrupted' else r.status end as status,
+         r.depth_mode,
+         r.requested_at::text, r.started_at::text, r.completed_at::text,
+         case when r.status = 'failed' then coalesce(r.error->>'reason', 'internal') end as failure,
          (select count(*)::int from research.claims c where c.run_id = r.id) as claims,
          (select tv.id from research.thesis_versions tv
            where tv.research_run_id = r.id order by tv.version_no desc limit 1)
@@ -873,6 +883,16 @@ async function attachModules(pool: Pool, rows: RunRow[]): Promise<RunView[]> {
     });
     byRun.set(row.run_id, list);
   }
+  const { rows: stageRows } = await pool.query<RunView['stages'][number] & { run_id: string }>(
+    `select distinct on (s.run_id, s.stage) s.run_id, s.stage, s.attempt,
+            case when s.status = 'running' and s.lease_expires_at <= now()
+                 then 'interrupted' else s.status end as status,
+            case when s.status = 'failed' then coalesce(s.error->>'reason', 'internal') end as failure
+       from research.run_stages s
+      where s.run_id = any($1::uuid[])
+      order by s.run_id, s.stage, s.attempt desc`,
+    [rows.map((row) => row.id)],
+  );
   return rows.map((row) => ({
     runId: row.id,
     companyId: row.subject_id,
@@ -882,9 +902,19 @@ async function attachModules(pool: Pool, rows: RunRow[]): Promise<RunView[]> {
     requestedAt: row.requested_at,
     startedAt: row.started_at,
     completedAt: row.completed_at,
-    error: row.error,
+    failure: row.failure,
     claims: row.claims,
     modules: byRun.get(row.id) ?? [],
+    stages: STAGES.flatMap((stage) =>
+      stageRows
+        .filter((found) => found.run_id === row.id && found.stage === stage)
+        .map(({ run_id: _, ...view }) =>
+          // `pnpm decide` may have written the thesis the pipeline could not.
+          stage === 'decide' && row.thesis_version_id
+            ? { ...view, status: 'completed', failure: null }
+            : view,
+        ),
+    ),
     thesisVersionId: row.thesis_version_id,
   }));
 }

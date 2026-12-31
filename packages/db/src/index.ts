@@ -60,6 +60,15 @@ export {
   type RunResearchResult,
   type Step,
 } from './research-repository.ts';
+export {
+  retryPipeline,
+  runPipeline,
+  runStages,
+  type PipelineInput,
+  type PipelineResult,
+  type StageOutcome,
+} from './pipeline.ts';
+export { LeaseLostError, type FailureReason } from './lease.ts';
 export { CalcError, httpCalc, type CalcFn } from './calc-client.ts';
 export {
   decide,

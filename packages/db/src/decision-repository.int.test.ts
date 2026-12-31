@@ -16,6 +16,8 @@ import { runResearch } from './research-repository.ts';
 import { resolveCompany } from './identity-repository.ts';
 import type { CalcFn } from './calc-client.ts';
 import { decide } from './decision-repository.ts';
+import { retryPipeline, runPipeline } from './pipeline.ts';
+import { recentRuns, runStatus } from './read-repository.ts';
 import { ensureFactDefinitions, upsertFact } from './facts.ts';
 
 const url = process.env.DATABASE_URL;
@@ -720,5 +722,142 @@ describe.skipIf(!url)('the decision layer', () => {
         )
       ).rows.map((row) => row.code);
     expect(await members(result.scenarioId!)).toEqual(Object.keys(partial).sort());
+  });
+
+  describe('the pipeline', () => {
+    const start = (asOfDate: string, transport: Transport, useCalc: CalcFn = engine().calc) =>
+      runPipeline(pool, { companyId, recipe: CORE_RECIPE, asOfDate, transport, apiKey: 'test-key', calc: useCalc });
+    const counted = (inner: Transport) => {
+      const transport = Object.assign(
+        (async (...args) => {
+          transport.calls += 1;
+          return inner(...args);
+        }) as Transport,
+        { calls: 0 },
+      );
+      return transport;
+    };
+    const claims = async (runId: string) =>
+      (
+        await pool.query<{ stored: number; keys: number }>(
+          `select count(*)::int as stored, count(distinct claim_key)::int as keys
+             from research.claims where run_id = $1`,
+          [runId],
+        )
+      ).rows[0]!;
+
+    it('answers two simultaneous starts with one run', async () => {
+      const transport = counted(stub({}));
+      const both = await Promise.all([start('2026-07-31', transport), start('2026-07-31', transport)]);
+
+      expect(both[0].research.runId).toBe(both[1].research.runId);
+      expect(both.map(({ research }) => research.status).sort()).toEqual(['completed', 'running']);
+      const worked = both.find(({ research }) => research.status === 'completed')!;
+      expect(worked.stages.map(({ stage, status }) => `${stage} ${status}`)).toEqual([
+        'verify completed',
+        'facilities completed',
+        'decide completed',
+      ]);
+      const { stored, keys } = await claims(worked.research.runId);
+      expect(stored).toBe(keys);
+      const { rows } = await pool.query<{ modules: number }>(
+        `select count(*)::int as modules from research.module_runs where run_id = $1`,
+        [worked.research.runId],
+      );
+      expect(rows[0]!.modules).toBe(CORE_RECIPE.modules.length);
+    });
+
+    it('resumes a failed run without asking again for what it already has', async () => {
+      const good = stub({});
+      let broken = true;
+      const transport = counted(async (url, init) => {
+        if (broken && init.body.includes('Propose these inputs')) {
+          return { status: 500, body: 'overloaded' };
+        }
+        return good(url, init);
+      });
+      await expect(start('2026-07-30', transport)).rejects.toThrow(/valuation_assumptions failed/);
+      const callsBefore = transport.calls;
+      const failed = (await recentRuns(pool, companyId, 1))[0]!;
+      expect(failed).toMatchObject({ status: 'failed', failure: 'internal' });
+
+      broken = false;
+      const result = await retryPipeline(pool, failed.runId, { transport, apiKey: 'test-key', calc: engine().calc });
+      expect(result.research?.runId).toBe(failed.runId);
+      // The module that failed, and the thesis.
+      expect(transport.calls - callsBefore).toBe(2);
+      expect(await runStatus(pool, failed.runId)).toMatchObject({ status: 'completed', failure: null });
+      const { stored, keys } = await claims(failed.runId);
+      expect(stored).toBe(keys);
+    });
+
+    it('refuses the writes of a worker whose run was taken over', async () => {
+      const good = stub({});
+      let runId = '';
+      const stalled: Transport = async (url, init) => {
+        await pool.query(`update research.runs set lease_token = gen_random_uuid() where id = $1`, [runId]);
+        return good(url, init);
+      };
+      await expect(
+        runPipeline(pool, {
+          companyId,
+          recipe: CORE_RECIPE,
+          asOfDate: '2026-07-29',
+          transport: stalled,
+          apiKey: 'test-key',
+          calc: engine().calc,
+          onStart: (id) => (runId = id),
+        }),
+      ).rejects.toThrow(/taken over by another process/);
+      expect((await claims(runId)).stored).toBe(0);
+      // The run is the new owner's to finish, so the old one did not close it.
+      expect((await runStatus(pool, runId))!.status).toBe('running');
+      await pool.query(`update research.runs set lease_expires_at = now() - interval '1 second' where id = $1`, [runId]);
+      expect((await runStatus(pool, runId))!.status).toBe('interrupted');
+    });
+
+    it('shows a decision that failed, and values the run when it is retried', async () => {
+      const transport = stub({
+        thesis: (context) => {
+          if (broken) return { verdict: 'bullish', summary: 'x', confidence: 0.5, nodes: [], edges: [] };
+          return defaultThesis(context);
+        },
+      });
+      let broken = true;
+      const { research, stages } = await start('2026-07-28', transport);
+      expect(stages.at(-1)).toMatchObject({ stage: 'decide', status: 'failed' });
+      const seen = (await runStatus(pool, research.runId))!;
+      expect(seen.status).toBe('completed');
+      expect(seen.stages.at(-1)).toMatchObject({ stage: 'decide', status: 'failed', failure: 'internal' });
+
+      broken = false;
+      const again = await retryPipeline(pool, research.runId, { transport, apiKey: 'test-key', calc: engine().calc });
+      // Verification is done and stays done; only the decision runs again.
+      expect(again.stages.map(({ status }) => status)).toEqual(['skipped', 'skipped', 'completed']);
+      const { rows } = await pool.query<{ calculation_run_id: string | null }>(
+        `select calculation_run_id from research.thesis_versions where research_run_id = $1`,
+        [research.runId],
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.calculation_run_id).not.toBeNull();
+    });
+
+    it('keeps an assumption that rests on an earlier module\'s finding', async () => {
+      const good = stub({});
+      const transport: Transport = async (url, init) => {
+        const answer = await good(url, init);
+        const key = `financial_quality_finding_${run}`;
+        if (!init.body.includes('Propose these inputs')) return answer;
+        return { ...answer, body: answer.body.replaceAll(/source_claim_key\\":\\"[^\\"]+/g, `source_claim_key\\":\\"${key}`) };
+      };
+      const { research } = await start('2026-07-27', transport);
+      const { rows } = await pool.query<{ key: string }>(
+        `select c.claim_key as key from valuation.assumption_versions av
+           join research.claims c on c.id = av.source_claim_id where c.run_id = $1`,
+        [research.runId],
+      );
+      expect(rows).toHaveLength(Object.keys(GOOD_ASSUMPTIONS).length);
+      expect(rows.every(({ key }) => key.includes('_finding_'))).toBe(true);
+    });
   });
 });

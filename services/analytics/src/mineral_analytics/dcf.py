@@ -54,6 +54,8 @@ def dcf(
         raise CalculationError("a discounted cash flow needs at least one projected year")
     if discount_rate <= 0:
         raise CalculationError("discount rate must be positive")
+    if terminal_growth <= -1:
+        raise CalculationError("terminal growth at or below -100% ends the cash flow")
     if terminal_growth >= discount_rate:
         raise CalculationError(
             "terminal growth must stay below the discount rate; at or above it "

@@ -112,3 +112,66 @@ def test_concentration_still_refuses_a_label_where_a_quantity_belongs():
     )
     assert response.status_code == 422
     assert response.json()["detail"] == "quantities must contain only numbers"
+
+
+def test_one_meaningless_ratio_costs_only_itself():
+    response = client.post(
+        "/calc/ratios",
+        json={
+            "inputs": {
+                "revenue": 0,
+                "net_income": -10,
+                "stockholders_equity": -5,
+                "total_debt": 50,
+                "cash_and_equivalents": 10,
+                "ebitda": -5,
+            }
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert {o["code"]: o["value"] for o in body["outputs"]} == {"net_debt": 40}
+    assert {n["code"] for n in body["not_meaningful"]} == {
+        "net_margin",
+        "return_on_equity",
+        "net_debt_to_ebitda",
+    }
+
+
+def test_minority_interest_is_counted_and_named():
+    inputs = {"market_cap": 100, "total_debt": 50, "cash_and_equivalents": 10, "minority_interest": 25}
+    outputs = client.post("/calc/ratios", json={"inputs": inputs}).json()["outputs"]
+    value = next(o for o in outputs if o["code"] == "enterprise_value")
+    assert value["value"] == 165
+    assert "minority_interest" in value["inputs"]
+
+
+_DCF = {"base_cash_flow": 100, "growth_rates": [0.1], "discount_rate": 0.1, "terminal_growth": 0.02}
+_REVERSE = {"equity_value": 1000, "base_cash_flow": 100, "discount_rate": 0.1, "terminal_growth": 0.02, "net_debt": 100}
+
+
+@pytest.mark.parametrize(
+    ("method", "inputs"),
+    [
+        ("dcf", {**_DCF, "base_cash_flow": 1e308, "growth_rates": [1, 1, 1]}),
+        ("dcf", {**_DCF, "growth_rates": [0.1] * 400, "discount_rate": 10}),
+        ("dcf", {**_DCF, "terminal_growth": -5}),
+        ("concentration", {"quantities": [1e308, 1e308]}),
+        ("concentration", {"quantities": [5, 0], "top_n": 1e300}),
+        ("concentration", {"quantities": [5, 5], "top_n": 3}),
+        ("reverse_dcf", {**_REVERSE, "years": 2000}),
+        ("reverse_dcf", {**_REVERSE, "years": 0}),
+        ("ev_sales", {"enterprise_value": 1e308, "revenue": 1e-10}),
+        ("pe", {"price_per_share": -10, "earnings_per_share": 2}),
+        ("ratios", {"net_income": -10, "stockholders_equity": -5}),
+    ],
+)
+def test_extreme_inputs_are_refused_with_a_reason(method, inputs):
+    response = client.post(f"/calc/{method}", json={"inputs": inputs})
+    assert response.status_code == 422
+    assert response.json()["detail"]
+
+
+def test_reverse_dcf_names_the_net_debt_it_used():
+    body = client.post("/calc/reverse_dcf", json={"inputs": {**_REVERSE, "years": 5}}).json()
+    assert "net_debt" in body["outputs"][0]["inputs"]

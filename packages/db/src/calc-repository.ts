@@ -111,6 +111,8 @@ export async function recordCalculation(
       })),
     );
 
+    await withdraw(client, input);
+
     // Revisions produced by this run, so a later output can derive from an
     // earlier one. Methods that do this have to emit the input first.
     const sources = new Map<string, UUID>(Object.entries(input.inputFactVersions ?? {}));
@@ -201,7 +203,11 @@ async function insertRun(client: PoolClient, input: RecordCalculationInput): Pro
       response.engine,
       response.engine_version,
       JSON.stringify({ currency: response.currency, inputs: response.inputs }),
-      JSON.stringify({ outputs: response.outputs, detail: response.detail }),
+      JSON.stringify({
+        outputs: response.outputs,
+        not_meaningful: response.not_meaningful ?? [],
+        detail: response.detail,
+      }),
     ],
   );
   const id = rows[0]?.id;
@@ -226,6 +232,35 @@ async function inputsKnownAt(client: PoolClient, input: RecordCalculationInput):
     ],
   );
   return rows[0]?.known_at ?? null;
+}
+
+/**
+ * A figure the engine now says means nothing on these inputs, where an earlier
+ * version returned a number: a return on negative equity, say. The revision is
+ * kept, rejected, and the fact has no current value until one makes sense.
+ */
+async function withdraw(client: PoolClient, input: RecordCalculationInput): Promise<void> {
+  const codes = (input.response.not_meaningful ?? []).map(({ code }) => code);
+  if (codes.length === 0) return;
+  const { periodStart = null, periodEnd = null, asOfDate = null } = input.period ?? {};
+  const { rows } = await client.query<{ version_id: string }>(
+    `update evidence.facts f set current_version_id = null
+       from evidence.fact_definitions fd, evidence.fact_versions fv
+      where fd.id = f.fact_definition_id and fv.id = f.current_version_id
+        and fv.extraction_method = 'calculated'
+        and f.entity_id = $1 and fd.code = any($2::text[])
+        and f.period_start is not distinct from $3::date
+        and f.period_end is not distinct from $4::date
+        and f.as_of_date is not distinct from $5::date
+      returning fv.id as version_id`,
+    [input.subjectEntityId, codes, periodStart, periodEnd, asOfDate],
+  );
+  await client.query(
+    `update evidence.fact_versions
+        set status = 'rejected', effective_to = coalesce(effective_to, now())
+      where id = any($1::uuid[])`,
+    [rows.map((row) => row.version_id)],
+  );
 }
 
 /** Queryable lineage: which revisions fed the run, whatever it produced. */

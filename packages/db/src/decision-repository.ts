@@ -161,6 +161,7 @@ async function loadProposals(pool: Pool, runId: UUID): Promise<ProposalRow[]> {
     assumption_id: string;
     code: string;
     name: string;
+    unit: string | null;
     value: number;
     min_value: number | null;
     max_value: number | null;
@@ -168,7 +169,7 @@ async function loadProposals(pool: Pool, runId: UUID): Promise<ProposalRow[]> {
     epistemic_status: string;
   }>(
     `select distinct on (a.id)
-            av.id, a.id as assumption_id, a.code, a.name,
+            av.id, a.id as assumption_id, a.code, a.name, a.unit,
             av.value_numeric::float8 as value,
             av.min_value::float8, av.max_value::float8,
             av.rationale, c.epistemic_status
@@ -184,6 +185,7 @@ async function loadProposals(pool: Pool, runId: UUID): Promise<ProposalRow[]> {
     assumptionId: row.assumption_id,
     code: row.code,
     name: row.name,
+    unit: row.unit,
     value: row.value,
     minValue: row.min_value,
     maxValue: row.max_value,

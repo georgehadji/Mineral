@@ -20,6 +20,9 @@ from .ratios import CalculationError
 #: Stand-in for the currency the caller passes; the engine is currency-blind.
 CURRENCY = "currency"
 
+#: No projection here is meant to run longer, and the work grows with it.
+MAX_YEARS = 50
+
 
 class UnknownMethod(LookupError):
     """Raised for a method name the registry does not implement."""
@@ -44,9 +47,12 @@ class CalcResult:
     #: Workings a reviewer would ask for. Stored with the run, never promoted
     #: as facts: they describe the model, not the company.
     detail: dict[str, Any] = field(default_factory=dict)
+    #: Outputs asked for by their inputs that have no meaning on these numbers.
+    not_meaningful: tuple[tuple[str, str], ...] = ()
 
 
-Runner = Callable[[Mapping[str, Any]], tuple[list[Output], dict[str, Any]]]
+#: Outputs, detail, and for a method that can answer in part, what it left out.
+Runner = Callable[[Mapping[str, Any]], tuple[Any, ...]]
 
 
 @dataclass(frozen=True)
@@ -73,13 +79,15 @@ def _rates(values: Mapping[str, Any], key: str) -> Sequence[float]:
     for rate in value:
         if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not math.isfinite(rate):
             raise CalculationError(f"{key} must contain only finite numbers")
+    if len(value) > MAX_YEARS:
+        raise CalculationError(f"{key} covers {len(value)} years; the most is {MAX_YEARS}")
     return [float(rate) for rate in value]
 
 
-def _years(values: Mapping[str, Any], key: str) -> int:
+def _count(values: Mapping[str, Any], key: str, most: int) -> int:
     value = _num(values, key)
-    if value != int(value):
-        raise CalculationError(f"{key} must be a whole number of years")
+    if value != int(value) or not 1 <= value <= most:
+        raise CalculationError(f"{key} must be a whole number from 1 to {most}")
     return int(value)
 
 
@@ -97,15 +105,28 @@ _RATIO_OUTPUTS: tuple[tuple[str, str, str, tuple[str, ...], Callable[..., float]
 )
 
 
-def _ratios(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, Any]]:
-    outputs = [
-        Output(code, name, fn(*(_num(values, key) for key in inputs)), unit, inputs)
-        for code, name, unit, inputs, fn in _RATIO_OUTPUTS
-        if all(key in values for key in inputs)
-    ]
+#: Inputs a ratio counts when it is given them and does without when it is not.
+_RATIO_EXTRAS: dict[str, tuple[str, ...]] = {"enterprise_value": ("minority_interest",)}
+
+
+def _ratios(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, Any], list[tuple[str, str]]]:
+    """Every ratio these inputs allow. One that means nothing costs only itself."""
+    outputs: list[Output] = []
+    not_meaningful: list[tuple[str, str]] = []
+    for code, name, unit, required, fn in _RATIO_OUTPUTS:
+        if not all(key in values for key in required):
+            continue
+        inputs = required + tuple(key for key in _RATIO_EXTRAS.get(code, ()) if key in values)
+        # Read outside the try: an input that is not a number is a bad request.
+        numbers = [_num(values, key) for key in inputs]
+        try:
+            outputs.append(Output(code, name, fn(*numbers), unit, inputs))
+        except CalculationError as error:
+            not_meaningful.append((code, str(error)))
     if not outputs:
-        raise CalculationError("no ratio could be computed from these inputs")
-    return outputs, {}
+        reasons = "; ".join(f"{code}: {reason}" for code, reason in not_meaningful)
+        raise CalculationError(f"no ratio could be computed from these inputs{f' ({reasons})' if reasons else ''}")
+    return outputs, {}, not_meaningful
 
 
 def _dcf(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, Any]]:
@@ -146,7 +167,7 @@ def _dcf(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, Any]]:
 
 
 def _reverse_dcf(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, Any]]:
-    years = _years(values, "years")
+    years = _count(values, "years", MAX_YEARS)
     growth = reverse_dcf(
         equity_value=_num(values, "equity_value"),
         base_cash_flow=_num(values, "base_cash_flow"),
@@ -160,7 +181,8 @@ def _reverse_dcf(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, Any
         "Implied annual growth rate",
         growth,
         "ratio",
-        ("equity_value", "base_cash_flow", "years", "discount_rate", "terminal_growth"),
+        ("equity_value", "base_cash_flow", "years", "discount_rate", "terminal_growth")
+        + (("net_debt",) if "net_debt" in values else ()),
     )
     return [output], {"years": years}
 
@@ -213,7 +235,7 @@ def _concentration(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, A
     run says who each share belonged to. They take no part in the arithmetic.
     """
     quantities = _quantities(values, "quantities")
-    top_n = _years(values, "top_n") if "top_n" in values else 4
+    top_n = _count(values, "top_n", len(quantities)) if "top_n" in values else 4
     sources = ("quantities",)
 
     outputs = [
@@ -292,6 +314,17 @@ METHODS: dict[str, Method] = {
 }
 
 
+def _finite(value: Any) -> bool:
+    """Whether every number in a detail block is one JSON can carry."""
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, Mapping):
+        return all(_finite(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return all(_finite(item) for item in value)
+    return True
+
+
 def calculate(method: str, inputs: Mapping[str, Any], currency: str = "USD") -> CalcResult:
     """Run one method. Unknown inputs are refused, never ignored."""
     spec = METHODS.get(method)
@@ -307,8 +340,19 @@ def calculate(method: str, inputs: Mapping[str, Any], currency: str = "USD") -> 
     if unexpected:
         raise CalculationError(f"{method} does not take {', '.join(sorted(unexpected))}")
 
-    outputs, detail = spec.run(inputs)
+    try:
+        outputs, detail, *rest = spec.run(inputs)
+    except (OverflowError, ZeroDivisionError) as error:
+        raise CalculationError(f"{method} went out of range on these inputs") from error
+    if not all(math.isfinite(output.value) for output in outputs) or not _finite(detail):
+        raise CalculationError(f"{method} went out of range on these inputs")
     priced = tuple(
         Output(o.code, o.name, o.value, currency if o.unit == CURRENCY else o.unit, o.inputs) for o in outputs
     )
-    return CalcResult(method=method, engine=spec.engine, outputs=priced, detail=detail)
+    return CalcResult(
+        method=method,
+        engine=spec.engine,
+        outputs=priced,
+        detail=detail,
+        not_meaningful=tuple(rest[0]) if rest else (),
+    )

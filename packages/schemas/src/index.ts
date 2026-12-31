@@ -297,6 +297,8 @@ export const CalcResponseSchema = z.object({
   currency: z.string().length(3),
   inputs: z.record(CalcInputValueSchema),
   outputs: z.array(CalcOutputSchema).min(1),
+  /** Since engine 0.5.0. Runs stored before it have no such list. */
+  not_meaningful: z.array(z.object({ code: z.string(), reason: z.string() })).optional(),
   detail: z.record(z.unknown()),
 });
 

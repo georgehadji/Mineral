@@ -109,6 +109,9 @@ try {
   for (const output of response.outputs) {
     console.log(`  ${output.code.padEnd(24)} ${output.value}  ${output.unit}`);
   }
+  for (const { code, reason } of response.not_meaningful ?? []) {
+    console.log(`  ${code.padEnd(24)} --  ${reason}`);
+  }
   console.log(
     `  run ${result.calculationRunId}: ${result.promoted} promoted ${result.epistemicStatus}, ` +
       `${result.unchanged} unchanged, ${result.superseded} superseded, ${result.derivations} derivations`,

@@ -1,7 +1,7 @@
 // Node's type stripper does not rewrite specifiers, so relative imports carry
 // their real .ts extension (tsconfig: allowImportingTsExtensions).
 import { createPool } from './client.ts';
-import { resolveCompany } from './identity-repository.ts';
+import { describeUnresolved, resolveCompany } from './identity-repository.ts';
 import { ingestDocument, ingestXbrlFacts } from './ingest-repository.ts';
 import {
   COMPANY_FACTS_DOCUMENT_TYPE,
@@ -47,7 +47,7 @@ const pool = createPool();
 try {
   const outcome = await resolveCompany(pool, query);
   if (outcome.status !== 'resolved') {
-    console.error(`${query}: ${outcome.status}`);
+    console.error(describeUnresolved(query, outcome));
     process.exit(1);
   }
   const company = outcome.company;

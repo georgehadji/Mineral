@@ -7,7 +7,7 @@
  * its type stripper, which does not rewrite specifiers.
  */
 import { createPool } from './client.ts';
-import { resolveCompany } from './identity-repository.ts';
+import { describeUnresolved, resolveCompany } from './identity-repository.ts';
 
 const query = process.argv.slice(2).join(' ').trim();
 
@@ -26,16 +26,9 @@ try {
       console.log(`${c.legalName}\n  id       ${c.companyId}\n  matched  ${c.matchedValue} (${c.method})`);
       break;
     }
-    case 'ambiguous': {
-      console.log(`ambiguous by ${outcome.method}, ${outcome.candidates.length} candidates:`);
-      for (const c of outcome.candidates) console.log(`  ${c.legalName}  ${c.companyId}`);
+    default:
+      console.log(describeUnresolved(query, outcome));
       process.exitCode = 1;
-      break;
-    }
-    case 'not_found':
-      console.log(`no company matches ${query}`);
-      process.exitCode = 1;
-      break;
   }
 } finally {
   await pool.end();

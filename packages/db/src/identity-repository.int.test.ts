@@ -65,6 +65,43 @@ describe.skipIf(!url)('resolveCompany against seeded issuers', () => {
     expect((await resolveCompany(pool, 'NYSE:LYC')).status).toBe('not_found');
   });
 
+  it('finds listings by number, with and without their exchange', async () => {
+    for (const [query, name] of [
+      ['600111', '600111'],
+      ['SSE:600111', '600111'],
+      ['000970', '000970'],
+      ['TSXV:UCU', 'UCU'],
+    ] as const) {
+      const outcome = await resolveCompany(pool, query);
+      expect(outcome, query).toMatchObject({ status: 'resolved', company: { method: 'ticker', matchedValue: name } });
+    }
+  });
+
+  it('finds the filers whose CIKs were once stored without their zeros', async () => {
+    expect(await resolveCompany(pool, '1687187')).toMatchObject({
+      status: 'resolved',
+      company: { legalName: 'Ramaco Resources, Inc.' },
+    });
+  });
+
+  it('refuses a CIK stored in any other form', async () => {
+    await expect(
+      pool.query(
+        `insert into core.company_identifiers (company_id, id_type, value)
+         select id, 'cik', '42' from core.companies where legal_name = 'Lynas Rare Earths Limited'`,
+      ),
+    ).rejects.toThrow(/cik_canonical/);
+  });
+
+  it('names an exchange it does not know', async () => {
+    expect(await resolveCompany(pool, 'XYZ:MP')).toEqual({ status: 'unknown_exchange', label: 'XYZ' });
+  });
+
+  it('takes a wildcard in a name literally', async () => {
+    expect((await resolveCompany(pool, '%%%')).status).toBe('not_found');
+    expect((await resolveCompany(pool, 'mp_materials')).status).toBe('not_found');
+  });
+
   it('reports ambiguity instead of guessing', async () => {
     const outcome = await resolveCompany(pool, 'U');
     expect(outcome.status).not.toBe('resolved');

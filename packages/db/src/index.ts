@@ -1,5 +1,6 @@
 export { createPool, inTransaction, type Pool } from './client.ts';
 export {
+  describeUnresolved,
   resolveCompany,
   type ResolvedCompany,
   type ResolutionOutcome,

@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { planResolution, type ResolutionStrategy } from '@mineral/identity';
+import { parseQuery, planResolution, type ResolutionStrategy } from '@mineral/identity';
 import type { UUID } from '@mineral/domain';
 
 export interface ResolvedCompany {
@@ -16,6 +16,8 @@ export type ResolutionOutcome =
   | { status: 'resolved'; company: ResolvedCompany }
   /** Several companies match equally well. Resolution never picks one. */
   | { status: 'ambiguous'; method: ResolutionStrategy['method']; candidates: ResolvedCompany[] }
+  /** The query names an exchange, and it is not one we know. */
+  | { status: 'unknown_exchange'; label: string }
   | { status: 'not_found' };
 
 interface Row {
@@ -90,7 +92,8 @@ async function runStrategy(pool: Pool, strategy: ResolutionStrategy): Promise<Ro
               or lower(c.common_name) like $1 || '%'
            order by c.legal_name
            limit 5`,
-          [strategy.name],
+          // The name is text to find, not a pattern: "100%" is not a wildcard.
+          [strategy.name.replace(/[\\%_]/g, '\\$&')],
         )
       ).rows;
   }
@@ -105,26 +108,43 @@ const toResolved = (row: Row, method: ResolutionStrategy['method']): ResolvedCom
 });
 
 /**
- * Deterministic entity resolution (report phase 2). Tries the strategy ladder
- * from exact registry identifier to name prefix and stops at the first strategy
- * that matches anything. A strategy matching several distinct companies is
- * ambiguous: the caller must disambiguate, because a wrong identity poisons
- * every fact attached to it afterwards.
+ * Deterministic entity resolution (report phase 2). Climbs down the ladder from
+ * exact registry identifier to name prefix and stops at the first rung that
+ * matches anything. A rung matching several distinct companies is ambiguous:
+ * the caller must disambiguate, because a wrong identity poisons every fact
+ * attached to it afterwards.
  */
 export async function resolveCompany(pool: Pool, query: string): Promise<ResolutionOutcome> {
-  for (const strategy of planResolution(query)) {
-    const rows = await runStrategy(pool, strategy);
-    if (rows.length === 0) continue;
+  const parsed = parseQuery(query);
+  if (parsed.kind === 'unknown_exchange') return { status: 'unknown_exchange', label: parsed.label };
 
-    const distinct = new Map(rows.map((r) => [r.company_id, r]));
-    if (distinct.size === 1) {
-      return { status: 'resolved', company: toResolved([...distinct.values()][0]!, strategy.method) };
+  for (const rung of planResolution(parsed)) {
+    const distinct = new Map<string, ResolvedCompany>();
+    for (const strategy of rung) {
+      for (const row of await runStrategy(pool, strategy)) {
+        if (!distinct.has(row.company_id)) distinct.set(row.company_id, toResolved(row, strategy.method));
+      }
     }
-    return {
-      status: 'ambiguous',
-      method: strategy.method,
-      candidates: [...distinct.values()].map((r) => toResolved(r, strategy.method)),
-    };
+    const candidates = [...distinct.values()];
+    if (candidates.length === 1) return { status: 'resolved', company: candidates[0]! };
+    if (candidates.length > 1) return { status: 'ambiguous', method: rung[0]!.method, candidates };
   }
   return { status: 'not_found' };
+}
+
+/** Why a query did not lead to one company, for the person who typed it. */
+export function describeUnresolved(
+  query: string,
+  outcome: Exclude<ResolutionOutcome, { status: 'resolved' }>,
+): string {
+  switch (outcome.status) {
+    case 'ambiguous': {
+      const names = outcome.candidates.map((c) => `${c.legalName} (${c.method} ${c.matchedValue})`);
+      return `"${query}" matches ${names.length} companies: ${names.join('; ')}. Name one exactly.`;
+    }
+    case 'unknown_exchange':
+      return `"${outcome.label}" is not an exchange this project knows`;
+    case 'not_found':
+      return `no company matches "${query}"`;
+  }
 }

@@ -25,7 +25,7 @@ import { inTransaction } from './client.ts';
 import { claimRun, describeFailure, finishRun, holdLease, renewRun, whileRenewing, type Lease } from './lease.ts';
 import { callModel } from './model-repository.ts';
 import { dailySpendCap, spentToday } from './spend-repository.ts';
-import { resolveCompany } from './identity-repository.ts';
+import { describeUnresolved, resolveCompany } from './identity-repository.ts';
 import { visibleAsOf } from './visible.ts';
 
 /**
@@ -825,11 +825,7 @@ async function resolveSubject(
     if (!input.query) throw new ResearchRunError('a run needs either a company id or a query');
     const outcome = await resolveCompany(pool, input.query);
     if (outcome.status !== 'resolved') {
-      throw new ResearchRunError(
-        outcome.status === 'ambiguous'
-          ? `"${input.query}" matches ${outcome.candidates.length} companies; name one exactly`
-          : `no company matches "${input.query}"`,
-      );
+      throw new ResearchRunError(describeUnresolved(input.query, outcome));
     }
     companyId = outcome.company.companyId;
     legalName = outcome.company.legalName;

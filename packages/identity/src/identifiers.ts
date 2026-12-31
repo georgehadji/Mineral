@@ -58,8 +58,9 @@ export function normalizeTicker(input: string): { ticker: string; exchange?: str
   const tickerPart = (parts.length === 2 ? parts[1] : parts[0])!.trim().toUpperCase();
   const exchangePart = parts.length === 2 ? parts[0]!.trim().toUpperCase() : undefined;
 
-  if (!/^[A-Z][A-Z0-9]{0,6}(\.[A-Z]{1,2})?$/.test(tickerPart)) return null;
-  if (exchangePart !== undefined && !/^[A-Z]{2,8}$/.test(exchangePart)) return null;
+  // Shanghai and Shenzhen list under six digits. Longer numbers are not tickers.
+  if (!/^(?:[A-Z][A-Z0-9]{0,6}(?:\.[A-Z]{1,2})?|\d{1,6})$/.test(tickerPart)) return null;
+  if (exchangePart !== undefined && !/^[A-Z]{2,12}$/.test(exchangePart)) return null;
 
   return exchangePart === undefined ? { ticker: tickerPart } : { ticker: tickerPart, exchange: exchangePart };
 }
@@ -77,9 +78,20 @@ const MIC_BY_LABEL: Record<string, string> = {
   XNAS: 'XNAS',
   AMEX: 'XASE',
   NYSEAMER: 'XASE',
+  NYSEAMERICAN: 'XASE',
   XASE: 'XASE',
   ASX: 'XASX',
   XASX: 'XASX',
+  TSX: 'XTSE',
+  XTSE: 'XTSE',
+  TSXV: 'XTSX',
+  XTSX: 'XTSX',
+  LSE: 'XLON',
+  XLON: 'XLON',
+  SSE: 'XSHG',
+  XSHG: 'XSHG',
+  SZSE: 'XSHE',
+  XSHE: 'XSHE',
 };
 
 export function toMic(label: string): string | null {

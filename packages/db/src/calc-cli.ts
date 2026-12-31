@@ -2,7 +2,7 @@
 // their real .ts extension (tsconfig: allowImportingTsExtensions).
 import { httpCalc } from './calc-client.ts';
 import { createPool } from './client.ts';
-import { resolveCompany } from './identity-repository.ts';
+import { describeUnresolved, resolveCompany } from './identity-repository.ts';
 import { recordCalculation } from './calc-repository.ts';
 import { CalcResponseSchema } from '@mineral/schemas';
 
@@ -54,7 +54,7 @@ const fail = (message: string): never => {
 const pool = createPool();
 try {
   const outcome = await resolveCompany(pool, query);
-  if (outcome.status !== 'resolved') fail(`${query}: ${outcome.status}`);
+  if (outcome.status !== 'resolved') fail(describeUnresolved(query, outcome));
   const company = (outcome as Extract<typeof outcome, { status: 'resolved' }>).company;
 
   const spec = await fetchMethod(baseUrl, method);

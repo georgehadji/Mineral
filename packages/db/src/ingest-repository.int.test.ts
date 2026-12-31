@@ -136,6 +136,40 @@ describe.skipIf(!url)('EDGAR ingestion', () => {
     expect(rerendered.chunkCount).toBe(standing.chunkCount);
   });
 
+  it('follows a document back to an earlier state', async () => {
+    // It stands on "separate and refine" now; its first text was "and separate".
+    const back = await storeFiling('Item 1. Business\n\nWe mine and separate rare earths.');
+    expect(back).toMatchObject({ created: true, versionNo: 3 });
+  });
+
+  it('marks a better reading of the same filing as that, and not as news', async () => {
+    const reread = () =>
+      ingestDocument(pool, {
+        externalId: accession,
+        canonicalUrl: `https://www.sec.gov/Archives/edgar/data/1801368/${run}/test.htm`,
+        documentType: '10-K',
+        title: `ingest test ${run}`,
+        content: 'Item 1. Business\n\nWe mine and separate rare earths.',
+        mimeType: 'text/html',
+        text: 'Item 1. Business. We mine and separate rare earths.',
+        extractorVersion: 'test-2',
+        subjectEntityId: companyId,
+      });
+    const first = await reread();
+    expect(first).toMatchObject({ created: true, versionNo: 4 });
+    expect((await reread()).created).toBe(false);
+    const { rows } = await pool.query(
+      `select change_kind from evidence.document_versions where document_id = $1 order by version_no`,
+      [first.documentId],
+    );
+    expect(rows.map((row) => row.change_kind)).toEqual([
+      'new_content',
+      'new_content',
+      'new_content',
+      're_extracted',
+    ]);
+  });
+
   it('promotes XBRL numbers as VERIFIED and cites the filing they came from', async () => {
     const filing = await storeFiling('Item 1. Business\n\nWe mine, separate and refine rare earths.');
     const companyFacts = await ingestDocument(pool, {

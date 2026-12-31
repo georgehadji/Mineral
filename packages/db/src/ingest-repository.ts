@@ -11,8 +11,8 @@ import {
 
 /**
  * Ingestion writes. Documents and their versions are immutable: a second
- * ingest of the same bytes adds nothing, and different bytes add a version
- * rather than overwriting one. Content hash is the only dedupe key.
+ * ingest of a filing that reads the same adds nothing, and one that reads
+ * differently from the latest version adds a version rather than overwriting.
  */
 
 type SubjectRole = 'subject' | 'issuer' | 'mentioned' | 'counterparty';
@@ -30,6 +30,8 @@ export interface IngestDocumentInput {
   mimeType: string;
   /** Searchable text, when it differs from the fetched bytes (HTML -> text). */
   text?: string;
+  /** What read that text out of the bytes, `EXTRACTOR_VERSION` for HTML. */
+  extractorVersion?: string;
   subjectEntityId?: UUID;
   subjectRole?: SubjectRole;
   chunkTargetChars?: number;
@@ -112,18 +114,30 @@ export async function ingestDocument(
     // Energy Fuels' 10-Qs came back an hour apart as new bytes and identical
     // text. A version per fetch would double every chunk a module can cite, so
     // when the latest version already reads exactly this, it stands.
-    const unchanged = await client.query<{ id: string; version_no: number; content_hash: string; chunk_count: string }>(
-      `select dv.id, dv.version_no, dv.content_hash, count(dc.id)::text as chunk_count
+    //
+    // Read under a lock on the document, so that two ingests of one filing
+    // cannot both find the latest version out of date.
+    await client.query(`select 1 from evidence.documents where id = $1 for update`, [documentId]);
+    const latest = await client.query<{
+      id: string;
+      version_no: number;
+      content_hash: string;
+      extractor_version: string | null;
+      same_text: boolean;
+      chunk_count: string;
+    }>(
+      `select dv.id, dv.version_no, dv.content_hash, dv.extractor_version,
+              dv.raw_text is not distinct from $2 as same_text,
+              (select count(*) from evidence.document_chunks dc
+                where dc.document_version_id = dv.id)::text as chunk_count
          from evidence.document_versions dv
-         left join evidence.document_chunks dc on dc.document_version_id = dv.id
         where dv.document_id = $1
-          and dv.version_no = (select max(version_no) from evidence.document_versions where document_id = $1)
-          and md5(dv.raw_text) = md5($2)
-        group by dv.id, dv.version_no, dv.content_hash`,
+        order by dv.version_no desc
+        limit 1`,
       [documentId, text],
     );
-    const standing = unchanged.rows[0];
-    if (standing) {
+    const standing = latest.rows[0];
+    if (standing?.same_text) {
       return {
         documentId,
         documentVersionId: standing.id,
@@ -134,11 +148,16 @@ export async function ingestDocument(
       };
     }
 
+    // SEC does not change an accepted filing, so a text that differs under a
+    // newer extractor is the extractor's doing. The bytes cannot settle it:
+    // they differ between any two fetches.
+    const extractor = input.extractorVersion ?? null;
+    const changeKind = standing && standing.extractor_version !== extractor ? 're_extracted' : 'new_content';
     const inserted = await client.query<{ id: string; version_no: number }>(
       `insert into evidence.document_versions
-         (document_id, content_hash, storage_uri, mime_type, byte_size, raw_text)
-       values ($1, $2, $3, $4, $5, $6)
-       on conflict (document_id, content_hash) do nothing
+         (document_id, content_hash, storage_uri, mime_type, byte_size, raw_text,
+          extractor_version, change_kind)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)
        returning id, version_no`,
       [
         documentId,
@@ -147,48 +166,28 @@ export async function ingestDocument(
         input.mimeType,
         Buffer.byteLength(input.content),
         text,
+        extractor,
+        changeKind,
       ],
     );
-
-    const fresh = inserted.rows[0];
-    if (fresh) {
-      const chunks =
-        input.chunk === false ? [] : chunkText(text, { targetChars: input.chunkTargetChars ?? 2000 });
-      if (chunks.length > 0) {
-        await client.query(
-          `insert into evidence.document_chunks (document_version_id, chunk_index, text_content)
-           select $1, ordinality - 1, value
-             from unnest($2::text[]) with ordinality as t(value, ordinality)`,
-          [fresh.id, chunks],
-        );
-      }
-      return {
-        documentId,
-        documentVersionId: fresh.id,
-        versionNo: fresh.version_no,
-        contentHash,
-        created: true,
-        chunkCount: chunks.length,
-      };
+    const fresh = inserted.rows[0]!;
+    const chunks =
+      input.chunk === false ? [] : chunkText(text, { targetChars: input.chunkTargetChars ?? 2000 });
+    if (chunks.length > 0) {
+      await client.query(
+        `insert into evidence.document_chunks (document_version_id, chunk_index, text_content)
+         select $1, ordinality - 1, value
+           from unnest($2::text[]) with ordinality as t(value, ordinality)`,
+        [fresh.id, chunks],
+      );
     }
-
-    const { rows } = await client.query<{ id: string; version_no: number; chunk_count: string }>(
-      `select dv.id, dv.version_no, count(dc.id)::text as chunk_count
-         from evidence.document_versions dv
-         left join evidence.document_chunks dc on dc.document_version_id = dv.id
-        where dv.document_id = $1 and dv.content_hash = $2
-        group by dv.id, dv.version_no`,
-      [documentId, contentHash],
-    );
-    const existing = rows[0];
-    if (!existing) throw new Error('document version vanished between insert and read');
     return {
       documentId,
-      documentVersionId: existing.id,
-      versionNo: existing.version_no,
+      documentVersionId: fresh.id,
+      versionNo: fresh.version_no,
       contentHash,
-      created: false,
-      chunkCount: Number(existing.chunk_count),
+      created: true,
+      chunkCount: chunks.length,
     };
   });
 }

@@ -156,6 +156,8 @@ async function loadNewSources(pool: Pool, companyId: UUID, thesis: ThesisState):
        join evidence.document_subjects ds on ds.document_id = d.id and ds.entity_id = $1
        join evidence.sources s on s.id = d.source_id
       where dv.captured_at > $2::timestamptz
+        -- The same filing read by a newer extractor is not news about the company.
+        and dv.change_kind = 'new_content'
       order by dv.captured_at`,
     [companyId, thesis.runStartedAt],
   );
@@ -236,6 +238,7 @@ async function loadAffected(pool: Pool, thesis: ThesisState): Promise<AffectedNo
          select dv2.id, dv2.version_no
            from evidence.document_versions dv2
           where dv2.document_id = dv.document_id and dv2.version_no > dv.version_no
+            and dv2.change_kind = 'new_content'
           order by dv2.version_no desc
           limit 1
        ) newer on true

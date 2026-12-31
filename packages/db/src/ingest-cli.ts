@@ -5,6 +5,7 @@ import { resolveCompany } from './identity-repository.ts';
 import { ingestDocument, ingestXbrlFacts } from './ingest-repository.ts';
 import {
   COMPANY_FACTS_DOCUMENT_TYPE,
+  EXTRACTOR_VERSION,
   companyFactsHistory,
   companyFactsUrl,
   fetchEdgar,
@@ -33,6 +34,10 @@ const flag = (name: string): string | undefined => {
 // 20-F is a foreign private issuer's annual report (Critical Metals).
 const forms = (flag('forms') ?? '10-K,10-Q,20-F').split(',').filter(Boolean);
 const limit = Number(flag('limit') ?? 2);
+if (!Number.isSafeInteger(limit) || limit < 1) {
+  console.error(`--limit takes a whole number from 1, not ${flag('limit')}`);
+  process.exit(2);
+}
 const since = flag('since') ?? '2019-01-01';
 
 /** SEC asks for no more than ten requests a second. */
@@ -72,6 +77,7 @@ try {
       content: fetched.body,
       mimeType: fetched.contentType,
       text: htmlToText(fetched.body),
+      extractorVersion: EXTRACTOR_VERSION,
       subjectEntityId: company.companyId,
     });
     console.log(

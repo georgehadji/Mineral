@@ -1,17 +1,38 @@
 import { createHash } from 'node:crypto';
+import { Parser } from 'htmlparser2';
 
 /**
- * Content address for a stored document version. Identical bytes must produce
- * an identical hash: re-ingestion is deduped on this value alone, so it is the
- * whole immutability guarantee for evidence.document_versions.
+ * Content address for a stored document version. Identical bytes
+ * produce an identical hash, so two versions can be compared without either.
  */
 export function sha256(bytes: string | Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-const DROPPED_BLOCKS = /<(script|style|head)\b[^>]*>[\s\S]*?<\/\1>/gi;
-const BLOCK_TAGS = /<\/?(p|div|br|tr|table|section|article|h[1-6]|li|ul|ol)\b[^>]*>/gi;
-const REMAINING_TAGS = /<[^>]*>/g;
+/**
+ * Which reading of a filing's HTML a stored text came from. Bump it whenever
+ * `htmlToText` would return something else for the same bytes: that is how a
+ * better reading of an old filing is told apart from a new filing.
+ */
+export const EXTRACTOR_VERSION = 'html-2';
+
+/**
+ * Elements whose text no reader sees. `ix:header` is inline XBRL's: it opens a
+ * filing with every reporting context, hundreds of thousands of characters of
+ * identifiers and dates, and as prose it filled the first chunks of every 10-K.
+ */
+const UNSEEN = new Set(['script', 'style', 'title', 'template', 'ix:header']);
+const HIDDEN_STYLE = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)/i;
+
+const BLOCKS = new Set([
+  'address', 'article', 'aside', 'blockquote', 'body', 'br', 'center', 'dd', 'div', 'dl', 'dt',
+  'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p',
+  'pre', 'section', 'table', 'ul',
+]);
+
+/** Layout marks, kept apart from the text until it is normalised. */
+const CELL = '\u001f';
+const ROW = '\u001e';
 
 /**
  * SEC paginates the HTML, and every page break leaves two artefacts behind: the
@@ -23,58 +44,89 @@ const REMAINING_TAGS = /<[^>]*>/g;
  *
  * Case-sensitive on purpose: the running link reads "Table of Contents", and
  * the document's own heading reads "TABLE OF CONTENTS", which is real content.
- * The page number is only removed when it sits directly above that link, so a
+ * The page number is only removed when it sits directly before that link, so a
  * lone number in a table stays where it is.
  */
-const PAGE_FURNITURE = /^(?:\d{1,4}\n)?Table of Contents$/gm;
+const PAGE_FURNITURE = /^(?:\d{1,4}[ \n])?Table of Contents$/gm;
 
 /** Invisible, survives entity decoding, and breaks a quote for no visible reason. */
-const ZERO_WIDTH = /[​‌‍﻿]/g;
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-};
+const ZERO_WIDTH = /[\u200b\u200c\u200d\ufeff]/g;
 
-function decodeEntities(text: string): string {
-  return text.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (whole, body: string) => {
-    if (body.startsWith('#')) {
-      const code = body[1] === 'x' || body[1] === 'X'
-        ? Number.parseInt(body.slice(2), 16)
-        : Number.parseInt(body.slice(1), 10);
-      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : whole;
-    }
-    return NAMED_ENTITIES[body.toLowerCase()] ?? whole;
-  });
-}
+/** Postgres stores no NUL, and the other control characters are the marks above. */
+const CONTROL = /[\u0000-\u0008\u000e-\u001f]/g;
 
 /**
- * ponytail: tag-stripping, not HTML parsing. Good enough to store and search
- * filing text; swap in a real parser when table structure or section paths
- * start to matter (phase 6 context building).
+ * The visible text with its layout: a line per block, a mark per cell and row,
+ * and nothing at an inline tag, which is where a word or a figure is split
+ * across two spans. Entities are decoded by the tokenizer, Windows-1252 ones
+ * included, and a code point that does not exist becomes U+FFFD.
  */
+function layOut(html: string): string {
+  // A plain-text filing has no tags to break lines at, so its own breaks stand.
+  const marked = /<(?:html|body|p|div|table|br)\b/i.test(html);
+  const out: string[] = [];
+  let hidden = 0;
+  let preformatted = 0;
+
+  const mark = (name: string) => {
+    if (name === 'tr') out.push(ROW);
+    else if (BLOCKS.has(name)) out.push('\n');
+  };
+  const parser = new Parser(
+    {
+      // Every open has its close, implied ones and void elements included, so
+      // a depth is enough to know when a hidden element ends.
+      onopentag(name, attributes) {
+        const unseen =
+          UNSEEN.has(name) || 'hidden' in attributes || HIDDEN_STYLE.test(attributes.style ?? '');
+        if (hidden > 0 || unseen) {
+          hidden += 1;
+          return;
+        }
+        if (name === 'pre') preformatted += 1;
+        mark(name);
+      },
+      onclosetag(name) {
+        if (hidden > 0) {
+          hidden -= 1;
+          return;
+        }
+        if (name === 'pre') preformatted -= 1;
+        if (name === 'td' || name === 'th') out.push(CELL);
+        else mark(name);
+      },
+      ontext(text) {
+        if (hidden > 0) return;
+        const clean = text.replace(CONTROL, '\ufffd');
+        out.push(marked && preformatted === 0 ? clean.replace(/[\r\n]+/g, ' ') : clean);
+      },
+    },
+    { decodeEntities: true, recognizeSelfClosing: true },
+  );
+  parser.write(html);
+  parser.end();
+  return out.join('');
+}
+
+function normalise(text: string): string {
+  return (
+    text
+      .replace(ZERO_WIDTH, '')
+      .replace(/[ \t\r\f\v\u00a0]+/g, ' ')
+      .replace(/ ?\n[ \n]*/g, '\n')
+      // A row reads as one line whatever its cells are wrapped in.
+      .replace(/[ \n\u001f]*\u001e[ \n\u001e\u001f]*/g, '\n')
+      .replace(/[ \n]*\u001f[ \n\u001f]*/g, ' ')
+      .replace(/ ?\n[ \n]*/g, '\n')
+      .replace(PAGE_FURNITURE, '')
+      .replace(/\n+/g, '\n')
+      .trim()
+  );
+}
+
+/** A filing's HTML as the text its reader sees. */
 export function htmlToText(html: string): string {
-  return decodeEntities(
-    html
-      .replace(DROPPED_BLOCKS, ' ')
-      .replace(/<!--[\s\S]*?-->/g, ' ')
-      .replace(BLOCK_TAGS, '\n')
-      .replace(REMAINING_TAGS, ' '),
-  )
-    .replace(/\u00a0/g, ' ')
-    .replace(ZERO_WIDTH, '')
-    .replace(/[ \t\r\f\v]+/g, ' ')
-    .replace(/ *\n */g, '\n')
-    // Blank lines are collapsed first: a closing and an opening tag leave two
-    // newlines between the page number and the link, and the rule below wants
-    // them on consecutive lines.
-    .replace(/\n+/g, '\n')
-    .replace(PAGE_FURNITURE, '')
-    .replace(/\n+/g, '\n')
-    .trim();
+  return normalise(layOut(html));
 }
 
 export interface ChunkOptions {

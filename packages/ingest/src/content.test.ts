@@ -44,6 +44,48 @@ describe('htmlToText', () => {
     expect(htmlToText('<p>rare​earth</p>')).toBe('rareearth');
   });
 
+  it('leaves out what a reader never sees', () => {
+    const html =
+      '<html><head><title>mp-20241231</title></head><body><div style="display:none"><ix:header>' +
+      '<ix:hidden><div>0001801368</div></ix:hidden><ix:resources/></ix:header></div>' +
+      '<p>Item 1.</p><p style="color:red; display: none">draft</p><p>Business</p></body></html>';
+    expect(htmlToText(html)).toBe('Item 1.\nBusiness');
+  });
+
+  it('keeps a word or a figure whole across inline tags', () => {
+    expect(
+      htmlToText('<p><span>Re</span><span>venue</span> was $<ix:nonfraction>1,2</ix:nonfraction><b>34</b></p>'),
+    ).toBe('Revenue was $1,234');
+  });
+
+  it('puts a table row on one line and its cells apart', () => {
+    expect(
+      htmlToText(
+        '<table><tr><td><div>Revenue</div></td><td></td><td><p>$</p></td><td>1,234</td></tr>' +
+          '<tr><td>Cost</td><td>5</td></tr></table><p>Note</p>',
+      ),
+    ).toBe('Revenue $ 1,234\nCost 5\nNote');
+  });
+
+  it('reads a bare less-than as text', () => {
+    expect(htmlToText('<p>if a < 5 then loss of 10 million and b > 3 rest</p>')).toBe(
+      'if a < 5 then loss of 10 million and b > 3 rest',
+    );
+  });
+
+  it('decodes typographic and Windows-1252 entities', () => {
+    expect(htmlToText('<p>MP&rsquo;s &#146;s 5&mdash;6 &sect; &reg;</p>')).toBe('MP’s ’s 5—6 § ®');
+  });
+
+  it('replaces code points that do not exist instead of failing', () => {
+    expect(htmlToText('<p>x &#x110000; &#99999999; &#0; \u0000 y</p>')).toBe('x \ufffd \ufffd \ufffd \ufffd y');
+  });
+
+  it('breaks lines at tags, not where the source happens to wrap', () => {
+    expect(htmlToText('<p>rare\nearth</p><pre>a\nb</pre>')).toBe('rare earth\na\nb');
+    expect(htmlToText('plain\ntext filing')).toBe('plain\ntext filing');
+  });
+
   it('turns block boundaries into line breaks and collapses the rest', () => {
     expect(htmlToText('<div>Item 1.</div><div>Business</div>')).toBe('Item 1.\nBusiness');
     expect(htmlToText('<p>a   b</p>')).toBe('a b');

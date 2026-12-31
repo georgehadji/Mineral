@@ -1,4 +1,4 @@
-export { sha256, htmlToText, chunkText, type ChunkOptions } from './content.ts';
+export { EXTRACTOR_VERSION, sha256, htmlToText, chunkText, type ChunkOptions } from './content.ts';
 export {
   EDGAR_SOURCE,
   COMPANY_FACTS_DOCUMENT_TYPE,

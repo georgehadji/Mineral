@@ -127,7 +127,12 @@ export async function recordCalculation(
       if (!definitionId) throw new Error(`no fact definition for code ${output.code}`);
 
       const factId = await upsertFact(client, input.subjectEntityId, definitionId, input.period ?? {});
-      const current = await currentFactVersion(client, factId, output.value);
+      const currency = output.unit === response.currency ? response.currency : null;
+      const current = await currentFactVersion(client, factId, {
+        value: output.value,
+        unit: output.unit,
+        currency,
+      });
       let versionId: UUID;
 
       if (current?.same) {
@@ -143,7 +148,7 @@ export async function recordCalculation(
             factId,
             String(output.value),
             output.unit,
-            output.unit === response.currency ? response.currency : null,
+            currency,
             knownAt,
           ],
         );

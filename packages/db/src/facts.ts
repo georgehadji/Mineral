@@ -104,7 +104,9 @@ export async function upsertFact(
 }
 
 /**
- * Current promoted revision, and whether it already carries this value.
+ * Current promoted revision, and whether it already says this. The unit and the
+ * currency are part of what it says: 1,000 kg corrected to 1,000 t is a
+ * correction, and by the number alone it was no change at all.
  *
  * The comparison happens in SQL, against the column type rather than bare
  * numeric: the column holds twelve decimals, so a ratio is rounded on the way
@@ -115,14 +117,16 @@ export async function upsertFact(
 export async function currentFactVersion(
   client: PoolClient,
   factId: UUID,
-  value: number,
+  value: { value: number; unit: string | null; currency: string | null },
 ): Promise<{ id: UUID; same: boolean } | null> {
   const { rows } = await client.query<{ id: string; same: boolean }>(
-    `select fv.id, (fv.numeric_value = $2::numeric(38,12)) as same
+    `select fv.id, (fv.numeric_value = $2::numeric(38,12)
+              and fv.unit is not distinct from $3
+              and fv.currency is not distinct from $4) as same
        from evidence.facts f
        join evidence.fact_versions fv on fv.id = f.current_version_id
       where f.id = $1`,
-    [factId, String(value)],
+    [factId, String(value.value), value.unit, value.currency],
   );
   const row = rows[0];
   return row ? { id: row.id, same: row.same } : null;

@@ -28,12 +28,15 @@ try {
   if (measure) {
     const calc = httpCalc();
     const result = await recordConcentration(pool, { materialCode: code, calc });
-    for (const producer of result.producers) {
+    const { basis, periodStart, periodEnd, producers, missing } = result.comparison;
+    console.log(`${basis} output, ${periodStart ?? '?'} to ${periodEnd ?? '?'}`);
+    for (const producer of producers) {
       console.log(
         `  ${(producer.commonName ?? producer.legalName).padEnd(24)} ` +
           `${producer.quantity} ${producer.unit ?? ''}`,
       );
     }
+    if (missing.length > 0) console.log(`  no comparable figure: ${missing.join(', ')}`);
     for (const output of result.outputs) {
       console.log(`\n${output.code.padEnd(20)} ${output.value}`);
     }

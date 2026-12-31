@@ -334,3 +334,25 @@ export function supports(stated: Quantity, evidence: Quantity): Support {
   }
   return 'no';
 }
+
+/** Names a mass unit goes by in a filing, in kilograms. */
+const MASS_NAMES: readonly (readonly [RegExp, number])[] = [
+  [/^(?:t|mt|tonnes?|metric tons?|metric tonnes?)$/, MASS_KG.t!],
+  [/^(?:kt|kilotonnes?|thousand tonnes)$/, 1000 * MASS_KG.t!],
+  [/^(?:kg|kilograms?)$/, MASS_KG.kg!],
+  [/^(?:lbs?|pounds?)$/, MASS_KG.lb!],
+  [/^(?:st|short tons?)$/, MASS_KG.st!],
+];
+
+/**
+ * A mass in tonnes, or null for a unit this does not know. A bare "ton" is one
+ * of those: it is 907 kg in one filing and 1,000 kg in the next. So is "Mt",
+ * which is a million tonnes to a geologist and one to a shipping clerk.
+ */
+export function toTonnes(quantity: number, unit: string | null): number | null {
+  const name = unit?.trim().replace(/\s+/g, ' ') ?? '';
+  if (name === 'Mt') return null;
+  const found = MASS_NAMES.find(([pattern]) => pattern.test(name.toLowerCase()));
+  // Divided last, so that a million kilograms is exactly a thousand tonnes.
+  return found ? (quantity * found[1]) / MASS_KG.t! : null;
+}

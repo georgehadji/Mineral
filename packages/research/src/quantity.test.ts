@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { factQuantities, quotedQuantities, statedQuantities, supports } from './quantity.ts';
+import { factQuantities, quotedQuantities, statedQuantities, supports, toTonnes } from './quantity.ts';
 
 const brief = (text: string) =>
   statedQuantities(text).map(({ value, kind, unit, direction }) => [value, kind, unit, direction]);
@@ -61,5 +61,18 @@ describe('comparing quantities', () => {
     const [stated] = statedQuantities('Revenue was US$5 million');
     expect(supports(stated!, factQuantities('5000000', 'CAD', 'CAD')[0]!)).toBe('no');
     expect(supports(stated!, factQuantities('5000000', 'USD', 'USD')[0]!)).toBe('supported');
+  });
+});
+
+describe('toTonnes', () => {
+  it('puts masses on one scale', () => {
+    expect(toTonnes(1_000_000, 'kg')).toBe(1000);
+    expect(toTonnes(2.5, 'kt')).toBe(2500);
+    expect(toTonnes(1000, 'metric tons')).toBe(1000);
+    expect(toTonnes(1000, 'short tons')).toBeCloseTo(907.18474, 6);
+  });
+
+  it('refuses a unit that could be two things, or none', () => {
+    for (const unit of ['ton', 'Mt', 'units', '', null]) expect(toTonnes(1, unit)).toBeNull();
   });
 });

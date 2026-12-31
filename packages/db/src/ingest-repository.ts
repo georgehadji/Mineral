@@ -273,7 +273,12 @@ export async function ingestXbrlFacts(
       if (!definitionId) throw new Error(`no fact definition for code ${code}`);
 
       const factId = await upsertFact(client, input.companyEntityId, definitionId, history[0]!);
-      const current = await currentFactVersion(client, factId, history.at(-1)!.value);
+      const latest = history.at(-1)!;
+      const current = await currentFactVersion(client, factId, {
+        value: latest.value,
+        unit: latest.unit,
+        currency: latest.currency ?? null,
+      });
       // The current revision answers only for the last entry. A value may have
       // been current twice, so every other revision answers for one entry too.
       const spoken: UUID[] = current ? [current.id] : [];
@@ -349,10 +354,18 @@ async function supersededVersion(
   const { rows } = await client.query<{ id: string }>(
     `select id from evidence.fact_versions
       where fact_id = $1 and numeric_value = $2::numeric(38,12) and status = 'superseded'
+        and unit is not distinct from $5 and currency is not distinct from $6
         and id <> all($3::uuid[])
       order by (known_at is not distinct from $4::date) desc, version_no
       limit 1`,
-    [factId, String(candidate.value), except, candidate.filedAt],
+    [
+      factId,
+      String(candidate.value),
+      except,
+      candidate.filedAt,
+      candidate.unit,
+      candidate.currency ?? null,
+    ],
   );
   return rows[0]?.id;
 }

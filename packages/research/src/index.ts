@@ -60,7 +60,7 @@ export {
   MODULE_IMPLEMENTATIONS,
   narrow,
 } from './implementations.ts';
-export { statedQuantities, supports, type Quantity } from './quantity.ts';
+export { statedQuantities, supports, toTonnes, type Quantity } from './quantity.ts';
 export {
   quoteIsContained,
   verifyClaims,

@@ -4,6 +4,8 @@ import { CalcResponseSchema } from '@mineral/schemas';
 import {
   FacilityProposalSchema,
   applyFacilityPolicy,
+  quoteIsContained,
+  toTonnes,
   type FacilityDecision,
   type FacilityProposal,
 } from '@mineral/research';
@@ -42,6 +44,29 @@ export type ProductionFactCode = (typeof PRODUCTION_FACT_CODES)[number];
  */
 const MATERIAL_QUALIFIER = 'material';
 
+/**
+ * What a tonnage is a tonnage of (docs/domain/time.md). 6,000 t produced and
+ * 6,000 t a plant was designed for are different facts, so the basis is part of
+ * a fact's identity and one basis is never compared with another.
+ */
+export const PRODUCTION_BASES = [
+  'announced',
+  'planned',
+  'construction',
+  'commissioned',
+  'nameplate',
+  'operating',
+  'actual',
+  'expected',
+] as const;
+export type ProductionBasis = (typeof PRODUCTION_BASES)[number];
+
+/** The basis a kind of figure is compared on unless a caller asks otherwise. */
+const USUAL_BASIS: Record<ProductionFactCode, ProductionBasis> = {
+  production_volume: 'actual',
+  nameplate_capacity: 'nameplate',
+};
+
 export class OntologyError extends Error {
   constructor(message: string) {
     super(message);
@@ -64,6 +89,11 @@ export interface ProducerView {
   factCode: string;
   quantity: number;
   unit: string | null;
+  /** The quantity in tonnes, or null when the unit does not say how many. */
+  tonnes: number | null;
+  /** Null on a figure recorded before the basis was asked for. */
+  basis: string | null;
+  periodStart: string | null;
   periodEnd: string | null;
   /** The filing the quantity was read off, when it came from one. */
   sourceDocumentVersionId: UUID | null;
@@ -99,6 +129,12 @@ export interface ConcentrationView {
   engineVersion: string;
   /** Producer count the index was computed over. */
   producerCount: number;
+  /** What was compared. Null on a run stored before these were fixed. */
+  basis: string | null;
+  periodStart: string | null;
+  periodEnd: string | null;
+  /** Producers of this material with no figure for that period and basis. */
+  missing: string[];
   outputs: { code: string; name: string; value: number; unit: string }[];
   byProducer: { label: string; quantity: number; share: number }[];
 }
@@ -613,16 +649,12 @@ async function operatorsForMaterials(pool: Pool, codes: string[]): Promise<Map<s
   return byMaterial;
 }
 
-/**
- * Companies with a promoted quantity attributed to this material. One revision
- * per company: the current one, which is the only one that describes now.
- */
-export async function producersOf(
+/** Every current quantity attributed to this material, newest period first. */
+async function outputFigures(
   pool: Pool,
   materialCode: string,
-  options: { factCode?: ProductionFactCode } = {},
+  factCode: ProductionFactCode,
 ): Promise<ProducerView[]> {
-  const factCode = options.factCode ?? 'production_volume';
   const { rows } = await pool.query<{
     company_id: string;
     legal_name: string;
@@ -631,14 +663,16 @@ export async function producersOf(
     fact_code: string;
     quantity: string;
     unit: string | null;
+    basis: string | null;
+    period_start: string | null;
     period_end: string | null;
     source_document_version_id: string | null;
   }>(
-    `select distinct on (c.id)
-            c.id as company_id, c.legal_name, c.common_name,
+    `select c.id as company_id, c.legal_name, c.common_name,
             fv.id as fact_version_id, fd.code as fact_code,
             fv.numeric_value::text as quantity, fv.unit,
-            f.period_end::text, fv.source_document_version_id
+            f.qualifiers->>'basis' as basis,
+            f.period_start::text, f.period_end::text, fv.source_document_version_id
        from evidence.facts f
        join evidence.fact_definitions fd on fd.id = f.fact_definition_id
        join evidence.fact_versions fv on fv.id = f.current_version_id
@@ -646,23 +680,117 @@ export async function producersOf(
       where fd.code = $1
         and f.qualifiers->>'${MATERIAL_QUALIFIER}' = $2
         and fv.numeric_value is not null
-      order by c.id, f.period_end desc nulls last`,
+      order by f.period_end desc nulls last, f.period_start, c.id, f.id`,
     [factCode, materialCode],
   );
-
-  return rows
-    .map((row) => ({
+  return rows.map((row) => {
+    const quantity = num(row.quantity) ?? 0;
+    return {
       companyId: row.company_id,
       legalName: row.legal_name,
       commonName: row.common_name,
       factVersionId: row.fact_version_id,
       factCode: row.fact_code,
-      quantity: num(row.quantity) ?? 0,
+      quantity,
       unit: row.unit,
+      tonnes: toTonnes(quantity, row.unit),
+      basis: row.basis,
+      periodStart: row.period_start,
       periodEnd: row.period_end,
       sourceDocumentVersionId: row.source_document_version_id,
-    }))
-    .sort((left, right) => right.quantity - left.quantity);
+    };
+  });
+}
+
+/** Largest first, on one scale. A quantity in an unknown unit has no place on it. */
+const byTonnes = (left: ProducerView, right: ProducerView) =>
+  (right.tonnes ?? -1) - (left.tonnes ?? -1);
+
+/**
+ * Companies with a promoted quantity attributed to this material, each with its
+ * latest figure on the usual basis, or failing that its latest. This is a list
+ * of who reports what: the periods may differ, so it is not what an index is
+ * computed from.
+ */
+export async function producersOf(
+  pool: Pool,
+  materialCode: string,
+  options: { factCode?: ProductionFactCode } = {},
+): Promise<ProducerView[]> {
+  const factCode = options.factCode ?? 'production_volume';
+  const figures = await outputFigures(pool, materialCode, factCode);
+  const usual = (figure: ProducerView) => figure.basis === USUAL_BASIS[factCode];
+  const latest = new Map<UUID, ProducerView>();
+  for (const figure of [...figures.filter(usual), ...figures]) {
+    if (!latest.has(figure.companyId)) latest.set(figure.companyId, figure);
+  }
+  return [...latest.values()].sort(byTonnes);
+}
+
+const nameOf = (producer: ProducerView) => producer.commonName ?? producer.legalName;
+
+export interface ComparableOutput {
+  basis: ProductionBasis;
+  periodStart: string | null;
+  periodEnd: string | null;
+  producers: ProducerView[];
+  /** Producers of this material with no figure for that period and basis. */
+  missing: string[];
+}
+
+/**
+ * The figures an index may be computed from: one period and one basis for
+ * everyone. Unless a period is asked for it is the one most producers report,
+ * and the later of two that tie. Shares across different years are shares of
+ * nothing, so when no two of several producers can be compared this refuses.
+ */
+export function comparable(
+  figures: readonly ProducerView[],
+  options: { basis: ProductionBasis; periodEnd?: string },
+): ComparableOutput {
+  const { basis } = options;
+  const periods = new Map<string, ProducerView[]>();
+  for (const figure of figures) {
+    if (figure.basis !== basis) continue;
+    if (options.periodEnd && figure.periodEnd !== options.periodEnd) continue;
+    const key = `${figure.periodStart}|${figure.periodEnd}`;
+    periods.set(key, [...(periods.get(key) ?? []), figure]);
+  }
+  const chosen = [...periods.values()].sort(
+    (a, b) => b.length - a.length || (b[0]!.periodEnd ?? '').localeCompare(a[0]!.periodEnd ?? ''),
+  )[0];
+
+  const everyone = new Map(figures.map((figure) => [figure.companyId, nameOf(figure)]));
+  const reported = () =>
+    figures
+      .map((f) => `${nameOf(f)} ${f.periodStart ?? '?'} to ${f.periodEnd ?? '?'} (${f.basis ?? 'no basis'})`)
+      .join('; ');
+  if (!chosen) {
+    throw new OntologyError(
+      `no producer reports ${basis} output${options.periodEnd ? ` for the period to ${options.periodEnd}` : ''}. On record: ${reported()}`,
+    );
+  }
+  if (chosen.length === 1 && everyone.size > 1 && !options.periodEnd) {
+    throw new OntologyError(
+      `no two producers report ${basis} output for the same period, so there is nothing to compare. On record: ${reported()}`,
+    );
+  }
+  const unmeasurable = chosen.find((figure) => figure.tonnes === null);
+  if (unmeasurable) {
+    throw new OntologyError(
+      `${nameOf(unmeasurable)} reports ${unmeasurable.quantity} ${unmeasurable.unit ?? '(no unit)'}, ` +
+        'which is not a mass this can convert to tonnes',
+    );
+  }
+
+  const included = new Set(chosen.map((figure) => figure.companyId));
+  return {
+    basis,
+    periodStart: chosen[0]!.periodStart,
+    periodEnd: chosen[0]!.periodEnd,
+    producers: [...chosen].sort(byTonnes),
+    missing: [...everyone].filter(([id]) => !included.has(id)).map(([, name]) => name).sort(),
+  };
 }
 
 /** The newest stored concentration run for a material, read back as stored. */
@@ -675,12 +803,14 @@ export async function latestConcentration(
     engine_version: string;
     calculated_at: string;
     fact_code: string | null;
+    comparison: { basis: string; period_start: string | null; period_end: string | null; missing: string[] } | null;
     outputs: { code: string; name: string; value: number; unit: string }[] | null;
     by_producer: { label: string; quantity: number; share: number }[] | null;
     producer_count: number | null;
   }>(
     `select cr.id, cr.engine_version, cr.calculated_at::text,
             cr.input_snapshot->'inputs'->>'fact_code' as fact_code,
+            cr.input_snapshot->'comparison' as comparison,
             cr.output->'outputs' as outputs,
             cr.output->'detail'->'by_producer' as by_producer,
             (cr.output->'detail'->>'producer_count')::int as producer_count
@@ -698,6 +828,10 @@ export async function latestConcentration(
     calculatedAt: row.calculated_at,
     engineVersion: row.engine_version,
     producerCount: row.producer_count ?? 0,
+    basis: row.comparison?.basis ?? null,
+    periodStart: row.comparison?.period_start ?? null,
+    periodEnd: row.comparison?.period_end ?? null,
+    missing: row.comparison?.missing ?? [],
     outputs: row.outputs ?? [],
     byProducer: row.by_producer ?? [],
   };
@@ -757,11 +891,13 @@ export interface RecordProductionInput {
   factCode?: ProductionFactCode;
   quantity: number;
   unit: string;
-  periodStart?: string | null;
-  periodEnd?: string | null;
+  basis: ProductionBasis;
+  periodStart: string;
+  periodEnd: string;
   /** The filing the quantity was read off. Required: see below. */
   sourceDocumentVersionId: UUID;
-  quoteExcerpt?: string | null;
+  /** The words the quantity was read from. They have to be in that document. */
+  quoteExcerpt: string;
 }
 
 /**
@@ -780,6 +916,12 @@ export async function recordProduction(pool: Pool, input: RecordProductionInput)
   if (!Number.isFinite(input.quantity) || input.quantity < 0) {
     throw new OntologyError('a production quantity must be a finite, non-negative number');
   }
+  if (toTonnes(input.quantity, input.unit) === null) {
+    throw new OntologyError(`"${input.unit}" is not a unit of mass this can convert to tonnes`);
+  }
+  if (!(input.periodStart <= input.periodEnd)) {
+    throw new OntologyError(`a period cannot run from ${input.periodStart} to ${input.periodEnd}`);
+  }
   return inTransaction(pool, async (client) => {
     const { rows: materials } = await client.query<{ id: string }>(
       `select id from ontology.materials where code = $1`,
@@ -787,18 +929,31 @@ export async function recordProduction(pool: Pool, input: RecordProductionInput)
     );
     if (!materials[0]) throw new OntologyError(`no material with code ${input.materialCode}`);
 
+    const { rows: sources } = await client.query<{ raw_text: string | null }>(
+      `select raw_text from evidence.document_versions where id = $1`,
+      [input.sourceDocumentVersionId],
+    );
+    if (!sources[0]) throw new OntologyError(`no document version ${input.sourceDocumentVersionId}`);
+    if (!quoteIsContained(input.quoteExcerpt, sources[0].raw_text ?? '')) {
+      throw new OntologyError('the quote is not in the document it is said to come from');
+    }
+
     const definitions = await ensureProductionFactDefinitions(client);
     const code = input.factCode ?? 'production_volume';
     const definitionId = definitions.get(code);
     if (!definitionId) throw new OntologyError(`no fact definition for ${code}`);
 
     const factId = await upsertFact(client, input.companyId, definitionId, {
-      periodStart: input.periodStart ?? null,
-      periodEnd: input.periodEnd ?? null,
-      qualifiers: { [MATERIAL_QUALIFIER]: input.materialCode },
+      periodStart: input.periodStart,
+      periodEnd: input.periodEnd,
+      qualifiers: { [MATERIAL_QUALIFIER]: input.materialCode, basis: input.basis },
     });
 
-    const current = await currentFactVersion(client, factId, input.quantity);
+    const current = await currentFactVersion(client, factId, {
+      value: input.quantity,
+      unit: input.unit,
+      currency: null,
+    });
     if (current?.same) return current.id;
 
     const { rows } = await client.query<{ id: string }>(
@@ -814,7 +969,7 @@ export async function recordProduction(pool: Pool, input: RecordProductionInput)
         String(input.quantity),
         input.unit,
         input.sourceDocumentVersionId,
-        input.quoteExcerpt ?? null,
+        input.quoteExcerpt,
         current?.id ?? null,
       ],
     );
@@ -828,7 +983,7 @@ export async function recordProduction(pool: Pool, input: RecordProductionInput)
 export interface RecordConcentrationResult {
   calculationRunId: UUID;
   materialId: UUID;
-  producers: ProducerView[];
+  comparison: ComparableOutput;
   outputs: { code: string; name: string; value: number; unit: string }[];
 }
 
@@ -851,6 +1006,9 @@ export async function recordConcentration(
     calc: CalcFn;
     factCode?: ProductionFactCode;
     topN?: number;
+    basis?: ProductionBasis;
+    /** Compare the period ending here rather than the one most producers report. */
+    periodEnd?: string;
   },
 ): Promise<RecordConcentrationResult> {
   const factCode = input.factCode ?? 'production_volume';
@@ -861,19 +1019,23 @@ export async function recordConcentration(
   const materialId = rows[0]?.id;
   if (!materialId) throw new OntologyError(`no material with code ${input.materialCode}`);
 
-  const producers = await producersOf(pool, input.materialCode, { factCode });
-  if (producers.length === 0) {
+  const figures = await outputFigures(pool, input.materialCode, factCode);
+  if (figures.length === 0) {
     throw new OntologyError(
       `no promoted ${factCode} attributed to ${input.materialCode}; ingest production data first`,
     );
   }
 
+  const comparison = comparable(figures, {
+    basis: input.basis ?? USUAL_BASIS[factCode],
+    ...(input.periodEnd ? { periodEnd: input.periodEnd } : {}),
+  });
+  const { producers } = comparison;
   const inputs = {
-    quantities: producers.map((producer) => producer.quantity),
-    labels: producers.map((producer) => producer.commonName ?? producer.legalName),
+    quantities: producers.map((producer) => producer.tonnes!),
+    labels: producers.map(nameOf),
     ...(input.topN ? { top_n: input.topN } : {}),
   };
-  const unit = producers[0]!.unit ?? 't';
   // The engine is currency-blind and substitutes the caller's currency wherever
   // an output is money. A share of a market is not money, so the honest value
   // to send is ISO 4217's XXX: the code that means no currency is involved.
@@ -892,7 +1054,18 @@ export async function recordConcentration(
         response.engine_version,
         // `currency` is the key every other calculation run uses for the unit
         // its inputs were measured in. Here that is tonnes, not money.
-        JSON.stringify({ currency: unit, inputs: { ...inputs, fact_code: factCode } }),
+        JSON.stringify({
+          currency: 't',
+          inputs: { ...inputs, fact_code: factCode },
+          comparison: {
+            basis: comparison.basis,
+            period_start: comparison.periodStart,
+            period_end: comparison.periodEnd,
+            missing: comparison.missing,
+            // As reported. The engine was handed tonnes.
+            reported: producers.map((p) => ({ label: nameOf(p), quantity: p.quantity, unit: p.unit })),
+          },
+        }),
         JSON.stringify({ outputs: response.outputs, detail: response.detail }),
       ],
     );
@@ -906,7 +1079,7 @@ export async function recordConcentration(
         `insert into valuation.calculation_run_inputs
            (calculation_run_id, fact_version_id, role)
          values ($1, $2, $3)`,
-        [runId, producer.factVersionId, `producer:${producer.commonName ?? producer.legalName}`],
+        [runId, producer.factVersionId, `producer:${nameOf(producer)}`],
       );
     }
     return runId;
@@ -915,7 +1088,7 @@ export async function recordConcentration(
   return {
     calculationRunId,
     materialId,
-    producers,
+    comparison,
     outputs: response.outputs.map((output) => ({
       code: output.code,
       name: output.name,

@@ -24,6 +24,7 @@
     "decide": "node --env-file-if-exists=.env packages/db/src/decide-cli.ts",
     "monitor": "node --env-file-if-exists=.env packages/db/src/monitor-cli.ts",
     "chain": "node --env-file-if-exists=.env packages/db/src/chain-cli.ts",
+    "production:record": "node --env-file-if-exists=.env packages/db/src/production-cli.ts",
     "coverage": "node --env-file-if-exists=.env packages/db/src/coverage-cli.ts",
     "eval": "node --env-file-if-exists=.env evals/src/run.ts",
     "analytics": "uv run --directory services/analytics uvicorn mineral_analytics.api:app --port 8000",

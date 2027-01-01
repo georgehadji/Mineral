@@ -288,6 +288,52 @@ describe.skipIf(!url)('the model gateway', () => {
       expect(asked).toEqual(chain);
     });
 
+    /** One reply for Anthropic's own address; everything else answers normally. */
+    const split = (own: { status: number; body: string }) => {
+      const asked: string[] = [];
+      const send: Transport = async (url, init) => {
+        const direct = url.includes('api.anthropic.com');
+        asked.push(`${direct ? 'anthropic' : 'openrouter'} ${JSON.parse(init.body).model}`);
+        return direct ? own : transport(url, init);
+      };
+      return { asked, send };
+    };
+    const both = (user: string, send: Transport) =>
+      ask({ task: 'synthesis', model: undefined, user: `${user} ${run}.`, transport: send, anthropicApiKey: 'own' });
+
+    it('uses anthropic directly and leaves openrouter alone when that works', async () => {
+      const { asked, send } = split({
+        status: 200,
+        body: JSON.stringify({
+          content: [{ type: 'tool_use', name: 'record_result', input: { revenue: 5, unit: 'USD' } }],
+          stop_reason: 'tool_use',
+          usage: { input_tokens: 1000, output_tokens: 100 },
+        }),
+      });
+      const result = await both('Direct', send);
+      expect(result).toMatchObject({ provider: 'anthropic', model: chain[0], value: { revenue: 5 } });
+      expect(result.costUsd).toBeCloseTo(0.006);
+      expect(asked).toEqual(['anthropic claude-opus-5-6']);
+      // The stored answer needs no key to replay.
+      expect((await routed('Direct', send)).cached).toBe(true);
+    });
+
+    it.each([
+      ['its key is refused', { status: 401, body: 'invalid x-api-key' }],
+      ['it is overloaded', { status: 529, body: 'overloaded' }],
+    ])('asks openrouter for the same model when %s', async (why, own) => {
+      const { asked, send } = split(own);
+      const result = await both(why, send);
+      expect(result).toMatchObject({ provider: 'openrouter', model: chain[0] });
+      expect(asked).toEqual(['anthropic claude-opus-5-6', `openrouter ${chain[0]}`]);
+    });
+
+    it('does not pay for the same bad answer twice', async () => {
+      const { asked, send } = split({ status: 200, body: JSON.stringify({ content: [], stop_reason: 'end_turn' }) });
+      await expect(both('Bad answer', send)).resolves.toMatchObject({ model: chain[2] });
+      expect(asked).toEqual(['anthropic claude-opus-5-6', 'anthropic claude-opus-5', `openrouter ${chain[2]}`]);
+    });
+
     it('stops at once when the account itself is refused', async () => {
       const { asked, send } = scripted({ status: 402, body: 'no credit' }, 99);
       await expect(routed('Broke', send)).rejects.toThrow(/402/);

@@ -1,13 +1,14 @@
 import type { Pool, PoolClient } from 'pg';
 import type { UUID } from '@mineral/domain';
 import {
+  canSend,
   maxCostUsd,
   parseCall,
   prepareCalls,
-  NoModelError,
+  NoProviderError,
   NotChargedError,
   sendCall,
-  usageOf,
+  usageFor,
   type ModelOutcome,
   type ModelRequest,
   type PreparedCall,
@@ -29,7 +30,8 @@ import { reserveSpend, settleSpend, type ReserveOptions } from './spend-reposito
  * trip -- and without an API key, which is what makes a recorded run
  * reproducible on a machine that has no credentials at all.
  *
- * A model that cannot answer is followed by the next one for its tier. Each
+ * A provider that cannot answer is followed by the next one that serves the same
+ * model, and a model that cannot by the next one for its tier. Each
  * attempt reserves its own budget and leaves its own row in the log.
  */
 
@@ -39,6 +41,7 @@ export interface CallModelInput<T> extends ModelRequest<T> {
   promptVersionId?: UUID | null;
   transport?: Transport;
   apiKey?: string;
+  anthropicApiKey?: string;
   /** Refuse a live call. A replay that misses is a failure, not a fresh call. */
   cacheOnly?: boolean;
   /**
@@ -53,6 +56,7 @@ export interface CallModelInput<T> extends ModelRequest<T> {
 
 export interface CallModelResult<T> {
   modelRunId: UUID;
+  provider: string;
   /** The model that answered, which is a fallback when the first could not. */
   model: string;
   value: T;
@@ -74,9 +78,12 @@ interface CacheRow {
 /** A model was asked and gave no usable answer, so another one may. */
 class ModelFailure extends Error {
   readonly reason: unknown;
-  constructor(reason: unknown) {
+  /** True when it did answer, and the answer was the problem. */
+  readonly answered: boolean;
+  constructor(reason: unknown, answered: boolean) {
     super(messageOf(reason));
     this.reason = reason;
+    this.answered = answered;
   }
 }
 
@@ -99,14 +106,21 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
     throw error;
   }
 
+  // With no key at all the last call is tried anyway, to fail with the reason.
+  const sendable = calls.filter((call) => canSend(call, input));
   const failures: { model: string; reason: unknown }[] = [];
-  for (const call of calls) {
+  const outOfUse = new Set<string>();
+  for (const call of sendable.length > 0 ? sendable : calls.slice(-1)) {
+    if (outOfUse.has(call.provider) || outOfUse.has(call.model)) continue;
     try {
       return await askModel(pool, input, call);
     } catch (error) {
       // The budget and the database are the same for every model.
       if (!(error instanceof ModelFailure)) throw error;
-      if (error.reason instanceof NoModelError) throw error.reason;
+      // No key or credit there rules out the provider. A bad answer rules out
+      // the model, which would only be paid to give it again elsewhere.
+      if (error.reason instanceof NoProviderError) outOfUse.add(call.provider);
+      if (error.answered) outOfUse.add(call.model);
       failures.push({ model: call.model, reason: error.reason });
     }
   }
@@ -141,17 +155,17 @@ async function askModel<T>(
   let live: LiveAnswer;
   let outcome: ModelOutcome<T>;
   try {
-    const sent = await sendCall(call, { transport: input.transport, apiKey: input.apiKey });
+    const sent = await sendCall(call, input);
     answered = sent.body;
     live = { ...sent, reservation };
     outcome = readAnswer(input, call, sent.body);
   } catch (error) {
     // Usage comes from the response itself: an answer that could not be read
     // was charged for all the same.
-    const usage = answered === null ? null : usageOf(answered);
+    const usage = answered === null ? null : usageFor(call, answered);
     await settleSpend(pool, reservation, error instanceof NotChargedError ? 0 : (usage?.costUsd ?? null));
     await logFailure(pool, input, call, usage, error);
-    throw new ModelFailure(error);
+    throw new ModelFailure(error, answered !== null);
   }
 
   try {
@@ -202,6 +216,7 @@ async function record<T>(
   });
   return {
     modelRunId,
+    provider: call.provider,
     model: call.model,
     value: outcome.value,
     cached: live === null,

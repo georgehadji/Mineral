@@ -15,9 +15,11 @@ import { createPool, inTransaction, type Pool } from './client.ts';
 import { runResearch } from './research-repository.ts';
 import { resolveCompany } from './identity-repository.ts';
 import type { CalcFn } from './calc-client.ts';
+import { valueCheckReply } from './test-calc.ts';
 import { decide } from './decision-repository.ts';
+import { checkValue } from './value-check.ts';
 import { retryPipeline, runPipeline } from './pipeline.ts';
-import { recentRuns, runStatus } from './read-repository.ts';
+import { companyPage, recentRuns, runStatus } from './read-repository.ts';
 import { ensureFactDefinitions, upsertFact } from './facts.ts';
 
 const url = process.env.DATABASE_URL;
@@ -217,7 +219,7 @@ describe.skipIf(!url)('the decision layer', () => {
   });
 
   /** Stands in for POST /calc/dcf, so the suite needs no Python process. */
-  const calc: CalcFn = async (method, inputs, currency) => ({
+  const calc: CalcFn = async (method, inputs, currency) => method === 'value_check' ? valueCheckReply(inputs, currency) : ({
     method,
     engine: 'dcf',
     engine_version: '1.0.0',
@@ -545,7 +547,7 @@ describe.skipIf(!url)('the decision layer', () => {
           `select s.name,
                   (select count(*)::int from evidence.fact_derivations d where d.calculation_run_id = cr.id) as facts
              from valuation.calculation_runs cr join valuation.scenarios s on s.id = cr.scenario_id
-            where cr.research_run_id = $1 order by s.name`,
+            where cr.research_run_id = $1 and cr.method = 'dcf' order by s.name`,
           [runId],
         )
       ).rows;
@@ -557,6 +559,51 @@ describe.skipIf(!url)('the decision layer', () => {
     await decide(pool, { runId, calc: watched, transport, apiKey: 'test-key' });
     expect(await runs()).toEqual(stored);
     expect(result.calculationRunId).not.toBeNull();
+  });
+
+  it('sets a valuation against a typed price, and the next valuation against the same one', async () => {
+    const transport = stub({ spread: 0.2 });
+    // The suite's engine marks its codes; the range is read by the real one.
+    const plain: CalcFn = async (method, inputs, currency) => {
+      const reply = (await calc(method, inputs, currency)) as { outputs: { code: string }[] };
+      return {
+        ...reply,
+        outputs: reply.outputs.map((output) => ({ ...output, code: output.code.replace(`_${run}`, '') })),
+      };
+    };
+    const decided = async (asOf: string) => {
+      const runId = await research(asOf, transport);
+      return (await decide(pool, { runId, calc: plain, transport, apiKey: 'test-key' })).calculationRunId!;
+    };
+    const check = async () => (await companyPage(pool, companyId))!.valuation!.check;
+    const stored = async () =>
+      (await pool.query(`select id from valuation.calculation_runs where subject_id = $1 and method = 'value_check'`, [companyId])).rowCount;
+
+    const first = await decided('2026-08-10');
+    expect(await check()).toEqual({ laterYearsShare: 0.7, market: null });
+
+    const market = {
+      currency: 'USD', price_per_share: 10, shares_outstanding: 200e6, total_debt: 50e6,
+      cash_and_equivalents: 20e6, price_date: '2026-12-24', price_source: 'https://example.com/quote',
+    };
+    await expect(
+      checkValue(pool, { calculationRunId: first, calc: plain, market: { ...market, currency: 'AUD' } }),
+    ).rejects.toThrow('no conversion');
+    await checkValue(pool, { calculationRunId: first, calc: plain, market });
+    const before = await stored();
+    await checkValue(pool, { calculationRunId: first, calc: plain, market });
+    expect(await stored()).toBe(before);
+    expect((await check())!.market).toMatchObject({ price: 10, priceDate: '2026-12-24', wholeBusiness: 2_030e6 });
+
+    const second = await decided('2026-08-11');
+    expect(second).not.toBe(first);
+    expect((await check())!.market).toMatchObject({ price: 10, source: 'https://example.com/quote' });
+    const { rows } = await pool.query<{ inputs: Record<string, unknown> }>(
+      `select input_snapshot->'inputs' as inputs from valuation.calculation_runs
+        where subject_id = $1 and method = 'value_check' order by calculated_at desc limit 1`,
+      [companyId],
+    );
+    expect(rows[0]!.inputs).toMatchObject({ value_low: 1_284_000_000, value_high: 1_284_000_000 });
   });
 
   it('refuses an out-of-band assumption and writes the thesis without a valuation', async () => {
@@ -632,7 +679,7 @@ describe.skipIf(!url)('the decision layer', () => {
       dcf: () => dcf,
       calc: async (method, inputs, currency) => {
         if (method !== 'ratios') {
-          dcf = inputs;
+          if (method === 'dcf') dcf = inputs;
           return calc(method, inputs, currency);
         }
         const [code, from] =

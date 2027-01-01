@@ -604,6 +604,9 @@ footer a {
 .worth + .sub {
   margin-top: 24px;
 }
+h3.apart {
+  margin-top: 56px;
+}
 .answer {
   font-family: var(--slab);
   font-size: var(--title);

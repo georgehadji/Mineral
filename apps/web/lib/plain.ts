@@ -1,4 +1,4 @@
-import type { BalanceView, FigureCode, FiscalYearView } from '@mineral/db';
+import type { BalanceView, FigureCode, FiscalYearView, ValueCheckView } from '@mineral/db';
 
 /**
  * Plain language for a reader who has never opened an annual report.
@@ -201,6 +201,53 @@ export function headline(chart: 'sales' | 'profit' | 'building' | 'cash', years:
     : `In ${when} building work cost more than the business brought in`;
 }
 
+// --- price against value ----------------------------------------------------
+
+const TIMES = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 2 });
+const percent = (share: number) => `${Math.round(share * 100)}%`;
+
+/** How the price sits against the estimates. Null when there is nothing to compare. */
+export function priceAgainstValue(
+  market: NonNullable<ValueCheckView['market']>,
+): { tone: Tone; answer: string; detail: string } | null {
+  const { toLow, toMiddle, toHigh, marginOfSafety } = market;
+  if (toLow !== null && toHigh !== null && toMiddle !== null) {
+    if (toLow < 1 && marginOfSafety !== null) {
+      return {
+        tone: 'good',
+        answer: 'Below every estimate',
+        detail: `The price is ${percent(marginOfSafety)} under even the lowest estimate. That gap is the margin of safety: room for the estimate to be wrong.`,
+      };
+    }
+    if (toHigh > 1) {
+      return {
+        tone: 'bad',
+        answer: 'Above every estimate',
+        detail: `The price is ${TIMES.format(toHigh)} times the highest estimate, so there is no margin of safety. Either buyers expect far more growth than this research does, or the estimate is too careful.`,
+      };
+    }
+    return {
+      tone: 'none',
+      answer: toMiddle > 1 ? 'In the upper part of the range' : 'In the lower part of the range',
+      detail: 'The price lies between the lowest and the highest estimate. If the lowest one is right, a buyer pays too much, so there is no margin of safety.',
+    };
+  }
+  if (toMiddle === null) return null;
+  return {
+    tone: 'none',
+    answer: toMiddle > 1 ? 'Above the estimate' : 'At or below the estimate',
+    detail: `The price is ${TIMES.format(toMiddle)} times the estimate. There is no lowest case to measure a margin of safety from.`,
+  };
+}
+
+/** Whether the newest year with both figures spent more on building than the business brought in. */
+export function livesOnOutsideMoney(years: readonly FiscalYearView[]): string | null {
+  const final = years.findLast((year) => year.figures.operating_cash_flow && year.figures.capital_expenditure);
+  if (!final) return null;
+  const { operating_cash_flow: came, capital_expenditure: spent } = final.figures;
+  return came!.value < spent!.value ? yearPhrase(final.periodEnd) : null;
+}
+
 // --- vocabulary -------------------------------------------------------------
 
 const wording = <T>(map: Record<string, T>, code: string, other: T): T =>
@@ -312,6 +359,8 @@ export const GLOSSARY: readonly [string, string][] = [
   ['Debt', 'Money it borrowed and has to pay back.'],
   ["Shareholders' part (equity)", 'What would be left for the owners if everything it owns paid off everything it owes, at the values in its books.'],
   ['Preferred shares', 'A special kind of share that gets paid before ordinary ones. Some companies list them apart from both debt and equity.'],
+  ['Margin of safety', 'How far the price sits below a careful estimate of what the business is worth. The investor Benjamin Graham treated it as the heart of investing, because every estimate can be wrong.'],
+  ['Speculation', 'Buying in the hope of future success, without enough proven earnings to work out a value today.'],
   ['Rare earths', 'A group of metals needed for the strong magnets in electric cars, wind turbines, phones and weapons.'],
   ['NdPr', 'Neodymium and praseodymium, the two rare earths that matter most for magnets.'],
   ['10-K, 10-Q and 20-F', 'Official reports to the US stock market regulator: yearly, quarterly, and yearly for foreign companies.'],

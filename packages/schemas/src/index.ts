@@ -261,6 +261,8 @@ export const CALC_METHOD_VALUES = [
   // constraint on the column was widened to match in migration
   // 20260918000000_concentration_method.sql.
   'concentration',
+  // A valuation against the market price: migration 20270104000000_value_check.sql.
+  'value_check',
 ] as const;
 
 /**

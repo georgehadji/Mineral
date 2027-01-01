@@ -893,6 +893,16 @@ describe.skipIf(!url)('the decision layer', () => {
       );
       return transport;
     };
+    /**
+     * The claims read the same in every run here, and now and then come in the
+     * same order too. A stored review would then answer where a test counts on
+     * the model being asked.
+     */
+    const forgetReviews = () =>
+      pool.query(
+        `delete from research.model_cache
+          where request_body like '%You check research findings%' and request_body like '%White Mesa is the only%'`,
+      );
     const claims = async (runId: string) =>
       (
         await pool.query<{ stored: number; keys: number }>(
@@ -947,6 +957,7 @@ describe.skipIf(!url)('the decision layer', () => {
         }
         return good(url, init);
       });
+      await forgetReviews();
       await expect(start('2026-07-30', transport)).rejects.toThrow(/valuation_assumptions failed/);
       const callsBefore = transport.calls;
       const failed = (await recentRuns(pool, companyId, 1))[0]!;
@@ -1023,6 +1034,7 @@ describe.skipIf(!url)('the decision layer', () => {
         down && init.body.includes('You check research findings')
           ? { status: 500, body: 'overloaded' }
           : good(url, init);
+      await forgetReviews();
       const { research, stages } = await start('2026-07-26', transport);
       expect(stages.map(({ status }) => status)).toEqual(['failed', 'skipped', 'skipped', 'skipped']);
 

@@ -20,6 +20,8 @@ export interface Quantity {
   direction: 'positive' | 'negative' | 'unstated';
   /** Written with no scale word and no unit, as a cell of a table is. */
   bare: boolean;
+  /** Its scale is known: a word such as "million" says it, or it is stored in full. */
+  scaled: boolean;
   /** Four digits that read as a year. Statements date themselves this way. */
   year: boolean;
   raw: string;
@@ -227,6 +229,7 @@ function read(text: string): Quantity[] {
         unit: apart || unit === 'bp' ? null : unit,
         direction: signed ? 'negative' : direction(kind, before, after),
         bare: !g.scale && kind === 'unknown',
+        scaled: g.scale !== undefined,
         year: year || apart,
         raw: digits,
       });
@@ -270,6 +273,8 @@ export function factQuantities(value: string, unit: string | null, currency: str
       unit: known[1],
       direction: number < 0 ? 'negative' : 'unstated',
       bare: false,
+      // A stored value is written out in full, so its scale is never in doubt.
+      scaled: true,
       year: false,
       raw: value,
     },
@@ -306,6 +311,13 @@ function readings(stated: Quantity, evidence: Quantity): number[] {
   return [value];
 }
 
+/**
+ * Four significant digits. "34" turns up in most passages by accident;
+ * 1,012,793 does not, so finding it says where the figure came from.
+ */
+export const isDistinctive = (quantity: Quantity): boolean =>
+  quantity.raw.replace(/[,.]/g, '').replace(/^0+|0+$/g, '').length >= 4;
+
 export type Support = 'supported' | 'unit_unshown' | 'no';
 
 /**
@@ -328,8 +340,12 @@ export function supports(stated: Quantity, evidence: Quantity): Support {
   const matches = readings(stated, evidence).some((value) => near(value, stated.value, stated.tolerance));
   const unshown = evidence.bare && stated.kind !== 'unknown';
   if (matches) return unshown ? 'unit_unshown' : 'supported';
-  // "161.0" in a table headed "in millions", stated as "$161 million".
-  if (evidence.bare && !stated.bare && near(evidence.value, Number(stated.raw.replace(/,/g, '')), 0)) {
+  // "161.0" in a table headed "in millions", stated as "$161 million". The first
+  // row of such a table carries a "$" as well, "$ 150,090", and says no more
+  // about its scale; but "$150" is also just a fee, so there the digits have to
+  // be ones that do not turn up twice by accident.
+  const unscaled = evidence.bare || (stated.scaled && !evidence.scaled && evidence.kind === 'money' && isDistinctive(evidence));
+  if (unscaled && !stated.bare && near(evidence.value, Number(stated.raw.replace(/,/g, '')), 0)) {
     return 'unit_unshown';
   }
   return 'no';

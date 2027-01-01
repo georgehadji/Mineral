@@ -49,6 +49,14 @@ export const XBRL_CONCEPTS: readonly XbrlConcept[] = [
   // totals. USA Rare Earth reports only this since its 2025 merger.
   c('StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest', 'total_equity', 'Total equity', 'instant'),
   c('CashAndCashEquivalentsAtCarryingValue', 'cash_and_equivalents', 'Cash and equivalents', 'instant'),
+  // What could be turned into cash within the year, cash itself excluded. MP
+  // tags only the available-for-sale line. Energy Fuels' 2026 line is under a
+  // concept of its own, which company facts leave out.
+  c('ShortTermInvestments', 'short_term_investments', 'Short-term investments', 'instant'),
+  c('MarketableSecuritiesCurrent', 'short_term_investments', 'Short-term investments', 'instant'),
+  c('AvailableForSaleSecuritiesDebtSecuritiesCurrent', 'short_term_investments', 'Short-term investments', 'instant'),
+  // Between liabilities and equity on the balance sheet, and in neither: MP's.
+  c('TemporaryEquityCarryingAmountAttributableToParent', 'preferred_equity', "Preferred stock outside shareholders' equity", 'instant'),
   c('InventoryNet', 'inventory', 'Inventory, net', 'instant'),
   c('LongTermDebtNoncurrent', 'long_term_debt', 'Long-term debt, noncurrent', 'instant'),
   // Debt, current portion included: what net debt subtracts cash from. MP and
@@ -132,6 +140,14 @@ export interface XbrlFactCandidate {
   fiscalPeriod?: string;
 }
 
+/**
+ * A proxy or information statement. Its pay-versus-performance table repeats
+ * net income beside what the executives were paid, and is not a financial
+ * statement: Energy Fuels tagged five years of it in thousands as if in
+ * dollars, and as the latest filing it replaced the 10-K's figures.
+ */
+const PROXY_FORM = /14[AC]/;
+
 export interface ParseCompanyFactsOptions {
   /** Drop observations whose period ends before this date. */
   since?: string;
@@ -153,7 +169,7 @@ interface UnitEntry {
 type Held = { candidate: XbrlFactCandidate; precedence: number };
 
 /** Every usable entry, grouped by the observable it reports. */
-function observations(json: unknown, options: ParseCompanyFactsOptions): Held[][] {
+function observations(json: unknown, options: ParseCompanyFactsOptions, proxies = false): Held[][] {
   const facts = (json as { facts?: Record<string, Record<string, { units?: Record<string, UnitEntry[]> }>> }).facts;
   if (!facts || typeof facts !== 'object') {
     throw new Error('companyfacts JSON has no facts block');
@@ -167,7 +183,7 @@ function observations(json: unknown, options: ParseCompanyFactsOptions): Held[][
     for (const [unit, entries] of Object.entries(units)) {
       if (!accepted.has(unit) || !Array.isArray(entries)) continue;
       for (const entry of entries) {
-        const candidate = toCandidate(concept, unit, entry, options.since);
+        const candidate = toCandidate(concept, unit, entry, options.since, proxies);
         if (!candidate) continue;
         const key = `${candidate.code}|${candidate.periodStart ?? ''}|${candidate.periodEnd ?? ''}|${candidate.asOfDate ?? ''}`;
         const group = groups.get(key);
@@ -223,6 +239,11 @@ export function companyFactsHistory(
   });
 }
 
+/** What only proxy statements say, so that what was once read from them can be withdrawn. */
+export function proxyFigures(json: unknown, options: ParseCompanyFactsOptions = {}): XbrlFactCandidate[] {
+  return observations(json, options, true).flatMap((held) => held.map(({ candidate }) => candidate));
+}
+
 /**
  * The preferred concept; then, within it, the later filing; then the higher
  * accession. Filing date first let a later filing's fallback concept replace
@@ -245,10 +266,12 @@ function toCandidate(
   unit: string,
   entry: UnitEntry,
   since: string | undefined,
+  proxies: boolean,
 ): XbrlFactCandidate | null {
   const { val, end, start, accn, form, filed } = entry;
   if (typeof val !== 'number' || !Number.isFinite(val)) return null;
   if (!end || !accn || !form || !filed) return null;
+  if (PROXY_FORM.test(form) !== proxies) return null;
   // A duration concept without a start, or an instant with one, is a tagging
   // error we cannot repair; dropping it beats guessing the period.
   if (concept.period === 'duration' && !start) return null;

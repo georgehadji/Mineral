@@ -167,6 +167,9 @@ const RISE = /\b(?:rose|rises?|risen|increas\w+|grew|grow(?:s|n|th)|gain(?:ed|s)
 const lastMatch = (text: string, pattern: RegExp): number =>
   [...text.matchAll(pattern)].at(-1)?.index ?? -1;
 
+/** "$1,583 thousand loss": the amount's own word, which outranks any before it. */
+const OWN_WORD = /^\s+(?:(?:net|gross|operating)\s+)?(?:(loss|deficit|outflow)|(profit|surplus|inflow|gain))\b/i;
+
 /**
  * Which way a number points, when the words say so. An amount is a loss or a
  * profit; a percentage is a fall or a rise. Only the words since the previous
@@ -206,8 +209,12 @@ function read(text: string): Quantity[] {
     else if (word) kind = 'count';
 
     const start = match.index;
+    const stop = start + match[0].length;
     const before = text.slice(Math.max(end, start - 80), start);
-    const after = text.slice(start + match[0].length, start + match[0].length + 30);
+    const after = text.slice(stop, stop + 30);
+    // Only an amount says which way it points straight after itself. "from a $106
+    // thousand profit to a $1,583 thousand loss": the profit is the first one's.
+    const own = kind === 'money' ? OWN_WORD.exec(after) : null;
     // Brackets straight round the digits are an accountant's minus sign. Round
     // the whole amount, or a percentage, they are only brackets.
     const bracketed =
@@ -227,14 +234,14 @@ function read(text: string): Quantity[] {
         tolerance: ((apart ? 1 : factor) * 0.5) / 10 ** (digits.split('.')[1]?.length ?? 0),
         kind: apart ? 'unknown' : kind,
         unit: apart || unit === 'bp' ? null : unit,
-        direction: signed ? 'negative' : direction(kind, before, after),
+        direction: signed || own?.[1] ? 'negative' : own ? 'positive' : direction(kind, before, after),
         bare: !g.scale && kind === 'unknown',
         scaled: g.scale !== undefined,
         year: year || apart,
         raw: digits,
       });
     }
-    end = start + match[0].length;
+    end = stop + (own?.[0].length ?? 0);
   }
   return found;
 }
@@ -245,8 +252,29 @@ export function statedQuantities(statement: string): Quantity[] {
   return read(plain).filter((quantity) => !quantity.year);
 }
 
+/** "(In thousands)", "in millions, except per share data". */
+const TABLE_SCALE = /\bin\s+(thousands|millions|billions)\b/i;
+
 /** Everything a quote could be cited for, spelled-out numbers included. */
-export const quotedQuantities = (quote: string): Quantity[] => read(withDigits(fold(quote)));
+export function quotedQuantities(quote: string): Quantity[] {
+  const text = withDigits(fold(quote));
+  const header = TABLE_SCALE.exec(text);
+  const plain = read(text);
+  if (!header) return plain;
+  // What follows a header is a cell of its table, or may be: a per-share row is
+  // not in thousands. So each figure is offered both ways.
+  const factor = SCALES[header[1]!.toLowerCase().replace(/s$/, '')]!;
+  const cells = read(text.slice(header.index + header[0].length))
+    .filter((cell) => !cell.scaled && !cell.year && (cell.bare || cell.kind === 'money'))
+    .map((cell) => ({
+      ...cell,
+      value: cell.value * factor,
+      tolerance: cell.tolerance * factor,
+      bare: false,
+      scaled: true,
+    }));
+  return [...plain, ...cells];
+}
 
 /** A stored value, whose unit is a column rather than a word beside it. */
 export function factQuantities(value: string, unit: string | null, currency: string | null): Quantity[] {

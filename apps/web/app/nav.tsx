@@ -2,19 +2,22 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import type { Say } from '../lib/lang';
+import { useSay } from './language';
 
-const PLACES: [string, string, RegExp][] = [
+const places = (t: Say): [string, string, RegExp][] => [
   // Claims, filings and runs are all reached through a company.
-  ['/', 'Companies', /^\/($|company|claim|document|run)/],
-  ['/supply-chain/ndpr_oxide', 'Supply chain', /^\/supply-chain/],
-  ['/help', 'Help', /^\/help/],
+  ['/', t('Companies', 'Εταιρείες'), /^\/($|company|claim|document|run)/],
+  ['/supply-chain/ndpr_oxide', t('Supply chain', 'Αλυσίδα'), /^\/supply-chain/],
+  ['/help', t('Help', 'Βοήθεια'), /^\/help/],
 ];
 
 export function Nav() {
   const path = usePathname();
+  const t = useSay();
   return (
-    <nav aria-label="Main">
-      {PLACES.map(([href, label, within]) => (
+    <nav aria-label={t('Main', 'Κύριο μενού')}>
+      {places(t).map(([href, label, within]) => (
         <Link
           key={href}
           href={href}

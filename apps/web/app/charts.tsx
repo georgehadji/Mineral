@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import type { FigureCode, FigureView, FiscalYearView } from '@mineral/db';
+import { chosenLang } from '../lib/chosen-lang';
+import { sayIn, type Lang } from '../lib/lang';
 import { cash, yearLabel } from '../lib/plain';
 import { Table } from './ui';
 
@@ -20,10 +22,10 @@ export interface Series {
   below?: { tone: Tone; label: string };
 }
 
-const said = (series: Series, figure: FigureView) =>
+const said = (series: Series, figure: FigureView, lang: Lang) =>
   figure.value < 0 && series.below
-    ? `${series.below.label} ${cash(Math.abs(figure.value), figure.currency)}`
-    : `${series.label} ${cash(figure.value, figure.currency)}`;
+    ? `${series.below.label} ${cash(Math.abs(figure.value), figure.currency, lang)}`
+    : `${series.label} ${cash(figure.value, figure.currency, lang)}`;
 
 /** The frame every chart sits in: what it shows, what that means, the chart, the numbers. */
 export function ChartCard({
@@ -52,7 +54,9 @@ function roundMark(top: number): number {
   return ([5, 2, 1].find((step) => step * power <= top) ?? 1) * power;
 }
 
-export function YearColumns({ years, series: asked }: { years: readonly FiscalYearView[]; series: readonly Series[] }) {
+export async function YearColumns({ years, series: asked }: { years: readonly FiscalYearView[]; series: readonly Series[] }) {
+  const lang = await chosenLang();
+  const t = sayIn(lang);
   // A legend entry with no bar reads as zero, so a series nobody has on record is named below instead.
   const series = asked.filter(({ code }) => years.some((year) => year.figures[code]));
   const absent = asked.filter((one) => !series.includes(one));
@@ -90,7 +94,7 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
       <div className={`columns${mark === null ? '' : ' scaled'}${top < span ? ' dips' : ''}`}>
         {mark !== null && (
           <div className="mark" style={{ bottom: `calc(var(--under) + var(--plot) * ${(mark + span - top) / span})` }}>
-            {cash(mark, currency ?? null)}
+            {cash(mark, currency ?? null, lang)}
           </div>
         )}
         {shown.map((year) => {
@@ -99,14 +103,14 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
             return figure ? [{ one, figure }] : [];
           });
           const lacking = series.filter(({ code }) => !year.figures[code]);
-          const label = yearLabel(year.periodEnd);
+          const label = yearLabel(year.periodEnd, lang);
           return (
             <div
               key={year.periodEnd}
               className="column"
               tabIndex={0}
               role="img"
-              aria-label={`${label}: ${figures.map(({ one, figure }) => said(one, figure)).concat(lacking.map((one) => `no figure for ${one.label}`)).join(', ')}`}
+              aria-label={`${label}: ${figures.map(({ one, figure }) => said(one, figure, lang)).concat(lacking.map((one) => `${t('no figure for', 'χωρίς στοιχείο:')} ${one.label}`)).join(', ')}`}
             >
               <div className="plot">
                 <div className="zero" style={{ bottom: zero }} />
@@ -120,11 +124,11 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
                           className={`bar ${below ? `below ${one.below?.tone ?? one.tone}` : one.tone}`}
                           style={{ height: share(figure.value), [below ? 'top' : 'bottom']: below ? share(top) : zero }}
                         >
-                          <span className="value">{cash(figure.value, figure.currency)}</span>
+                          <span className="value">{cash(figure.value, figure.currency, lang)}</span>
                         </div>
                       ) : (
                         <span className="gap" style={{ bottom: zero }}>
-                          {series.length > 1 ? '?' : 'no figure'}
+                          {series.length > 1 ? '?' : t('no figure', 'κανένα στοιχείο')}
                         </span>
                       )}
                     </div>
@@ -137,12 +141,12 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
                 {figures.map(({ one, figure }) => (
                   <span key={one.code}>
                     <i className={`key line ${figure.value < 0 && one.below ? one.below.tone : one.tone}`} />{' '}
-                    <strong>{cash(figure.value, figure.currency)}</strong>{' '}
+                    <strong>{cash(figure.value, figure.currency, lang)}</strong>{' '}
                     {figure.value < 0 && one.below ? one.below.label.toLowerCase() : one.label.toLowerCase()}
                   </span>
                 ))}
                 {lacking.map(({ code, label: what }) => (
-                  <span key={code}>no figure for {what.toLowerCase()}</span>
+                  <span key={code}>{t('no figure for', 'χωρίς στοιχείο:')} {what.toLowerCase()}</span>
                 ))}
               </div>
             </div>
@@ -150,17 +154,22 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
         })}
       </div>
       {series.length > 1 && shown.some((year) => series.some(({ code }) => !year.figures[code])) && (
-        <p className="sub">A ? means we have no figure for that year. It does not mean zero.</p>
+        <p className="sub">
+          {t(
+            'A ? means we have no figure for that year. It does not mean zero.',
+            'Το ? σημαίνει ότι δεν έχουμε στοιχείο για εκείνη τη χρονιά. Δεν σημαίνει μηδέν.',
+          )}
+        </p>
       )}
       {absent.length > 0 && (
-        <p className="sub">Not on record: {absent.map(({ label }) => label.toLowerCase()).join(', ')}.</p>
+        <p className="sub">{t('Not on record:', 'Δεν έχουμε στοιχεία για:')} {absent.map(({ label }) => label.toLowerCase()).join(', ')}.</p>
       )}
       <details className="numbers">
-        <summary>Show the numbers and their filings</summary>
-        <Table label={`${series.map((one) => one.label).join(' and ')} by financial year`}>
+        <summary>{t('Show the numbers and their filings', 'Δείξε τα ποσά και τις εκθέσεις τους')}</summary>
+        <Table label={`${series.map((one) => one.label).join(t(' and ', ' και '))} ${t('by financial year', 'ανά οικονομικό έτος')}`}>
             <thead>
               <tr>
-                <th scope="col">Financial year</th>
+                <th scope="col">{t('Financial year', 'Οικονομικό έτος')}</th>
                 {series.map((one) => (
                   <th key={one.code} scope="col">{one.label}</th>
                 ))}
@@ -169,7 +178,7 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
             <tbody>
               {shown.map((year) => (
                 <tr key={year.periodEnd}>
-                  <td className="num">{yearLabel(year.periodEnd)}</td>
+                  <td className="num">{yearLabel(year.periodEnd, lang)}</td>
                   {series.map(({ code }) => (
                     <td key={code} className="num">
                       <Sourced figure={year.figures[code]} />
@@ -184,11 +193,13 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
   );
 }
 
-const FULL = new Intl.NumberFormat('en-US');
+const FULL = { en: new Intl.NumberFormat('en-US'), el: new Intl.NumberFormat('el-GR') };
 
-function Sourced({ figure }: { figure: FigureView | undefined }) {
-  if (!figure) return <span className="sub">no figure</span>;
-  const text = `${FULL.format(figure.value)}${figure.currency ? ` ${figure.currency}` : ''}`;
+async function Sourced({ figure }: { figure: FigureView | undefined }) {
+  const lang = await chosenLang();
+  const t = sayIn(lang);
+  if (!figure) return <span className="sub">{t('no figure', 'κανένα στοιχείο')}</span>;
+  const text = `${FULL[lang].format(figure.value)}${figure.currency ? ` ${figure.currency}` : ''}`;
   return figure.sourceDocumentVersionId ? (
     <Link href={`/document/${figure.sourceDocumentVersionId}`}>{text}</Link>
   ) : (
@@ -196,11 +207,13 @@ function Sourced({ figure }: { figure: FigureView | undefined }) {
   );
 }
 
-export function Rows({
+export async function Rows({
   rows,
 }: {
   rows: readonly { label: string; note: string; tone: Tone; figure: FigureView }[];
 }) {
+  const lang = await chosenLang();
+  const t = sayIn(lang);
   const most = Math.max(1, ...rows.map(({ figure }) => figure.value));
   return (
     <dl className="rows">
@@ -214,11 +227,11 @@ export function Rows({
               <div className={`bar ${tone}`} style={{ width: `${(Math.max(0, figure.value) / most) * 100}%` }} />
             </div>
             {figure.sourceDocumentVersionId ? (
-              <Link href={`/document/${figure.sourceDocumentVersionId}`} title="Open the filing">
-                {cash(figure.value, figure.currency)}
+              <Link href={`/document/${figure.sourceDocumentVersionId}`} title={t('Open the filing', 'Άνοιξε την έκθεση')}>
+                {cash(figure.value, figure.currency, lang)}
               </Link>
             ) : (
-              cash(figure.value, figure.currency)
+              cash(figure.value, figure.currency, lang)
             )}
           </dd>
         </div>
@@ -265,7 +278,8 @@ export function Parts({ parts }: { parts: readonly { key: string; label: string;
 }
 
 /** Where a value sits between the lowest and the highest scenario. */
-export function Range({ low, value, high, format }: { low: number; value: number; high: number; format: (n: number) => string }) {
+export async function Range({ low, value, high, format }: { low: number; value: number; high: number; format: (n: number) => string }) {
+  const t = sayIn(await chosenLang());
   const at = high > low ? ((value - low) / (high - low)) * 100 : 50;
   return (
     <div className="range">
@@ -273,8 +287,8 @@ export function Range({ low, value, high, format }: { low: number; value: number
         <div className="dot" style={{ left: `${at}%` }} />
       </div>
       <div className="ends">
-        <span>lowest case {format(low)}</span>
-        <span>highest case {format(high)}</span>
+        <span>{t('lowest case', 'χαμηλότερο')} {format(low)}</span>
+        <span>{t('highest case', 'υψηλότερο')} {format(high)}</span>
       </div>
     </div>
   );

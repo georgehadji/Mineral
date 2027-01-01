@@ -15,8 +15,15 @@ describe('pictures', () => {
       expect(picture.source).toMatch(/^https:/);
     }
   });
+  it('describes every photograph in Greek too', () => {
+    const names = data.pictures.map(({ file }) => file.replace(/^.*\/|\.\w+$/g, ''));
+    for (const { name, alt, caption } of picturesOf(names, 'el')) {
+      expect(alt, name).toMatch(/[α-ω]/);
+      expect(caption, name).toMatch(/[α-ω]/);
+    }
+  });
   it('leaves out what it has no picture of', () => {
-    expect(picturesOf(['mining', 'refining', 'magnet']).map(({ name }) => name)).toEqual(['mining', 'magnet']);
+    expect(picturesOf(['mining', 'refining', 'magnet'], 'en').map(({ name }) => name)).toEqual(['mining', 'magnet']);
     expect(logoOf('MP Materials')).toBeUndefined();
   });
 });

@@ -126,6 +126,11 @@ describe('numbers against evidence', () => {
       message: expect.stringContaining('94 is not in the evidence but is the total'),
       evidence: { clipped: [], totals: ['94'] },
     });
+    const named = claim({
+      statement: 'Two customers took 57%: Customer 1 at 33%, and Customer 2 at 24%.',
+      evidence: [{ ...claim().evidence[0]!, quote: 'Customer 1 16% 33% Customer 2 28% 24%', chunkText: null }],
+    });
+    expect(find([named], 'number_vs_fact')[0]).toMatchObject({ severity: 'warning', evidence: { totals: ['57'] } });
     expect(find([shares('33% 24% 20%')], 'number_vs_fact')[0]).toMatchObject({
       severity: 'error',
       evidence: { missing: ['94', '17'] },

@@ -115,12 +115,13 @@ const LABELS = {
   investing: /^(?:total )?(?:net )?cash[^.]{0,60}investing activities|^投资活动产生的现金流量净额/i,
   financing: /^(?:total )?(?:net )?cash[^.]{0,60}financing activities|^筹资活动产生的现金流量净额/i,
   exchange: /^(?:net )?(?:effects?|impact) of (?:foreign )?(?:currency |exchange|movement|change)|^(?:net )?(?:foreign )?exchange[^.]{0,20}(?:difference|gain|loss|movement|effect|impact)|^(?:四、)?汇率变动对现金/i,
+  reclassified: /^(?:less: |add: )?cash[^.]{0,40}(?:reclassified|held for sale)/i,
   opening: /^(?:opening )?cash[^.]{0,80}(?:beginning|start|opening|1 (?:january|july))|^opening cash|^(?:加：)?(?:期初|年初)现金及现金等价物/i,
   closing: /^cash[^.]{0,80}(?:at|,) ?(?:the )?(?:end|close|3[01] )|^closing cash|^(?:六、)?(?:期末|年末)现金及现金等价物/i,
   // Land, buildings and machines. Exploration spending is a line of its own in
   // the same statements and is not added in, as it is not for an XBRL filer.
   capital:
-    /^(?:payments?|purchases?|acquisitions?|additions?|expenditures?|cash paid)[^.]{0,40}(?:property|plant and equipment|plant & equipment|fixed assets)|^购建固定资产/i,
+    /^(?:payments?|purchases?|acquisitions?|additions?|expenditures?|cash (?:paid|spent))[^.]{0,40}(?:property|plant and equipment|plant & equipment|fixed assets)|^购建固定资产/i,
   assets: /^total assets(?! less)|^资产(?:总计|合计)/i,
   currentAssets: /^total current assets|^流动资产合计/i,
   otherAssets: /^total non-?\s?current assets|^非流动资产合计/i,
@@ -256,14 +257,17 @@ function readCashFlow(
     const next = (label: Label) => after.find((row) => matches(row, label));
     const [investing, financing, opening, closing] = [next('investing'), next('financing'), next('opening'), next('closing')];
     if (!investing || !financing || !opening || !closing) continue;
-    const exchange = after.find((row) => row.line < closing.line && row.line > financing.line && matches(row, 'exchange'));
+    // What else moves the balance: exchange rates, and cash that went with a
+    // business about to be sold.
+    const beneath = after.filter((row) => row.line < closing.line && row.line > financing.line);
+    const others = (['exchange', 'reclassified'] as const).flatMap((label) => beneath.find((row) => matches(row, label)) ?? []);
 
     const used = [operating, investing, financing, opening, closing];
     const moved = (c: 0 | 1) => operating.values[c] + investing.values[c] + financing.values[c];
     const change = (c: 0 | 1) => closing.values[c] - opening.values[c];
     const adds =
       both(used, (c) => [moved(c), change(c)]) ||
-      (exchange !== undefined && both(used, (c) => [moved(c) + exchange.values[c], change(c)]));
+      both(used, (c) => [others.reduce((sum, row) => sum + row.values[c], moved(c)), change(c)]);
     if (!adds) {
       refused.add('a cash flow statement does not add up to its change in cash');
       continue;

@@ -112,6 +112,11 @@ describe('dropFurniture', () => {
     ]);
   });
 
+  it('keeps the years over the columns of every statement', () => {
+    const pages = ['Loss', 'Cash flows', 'Equity', 'Notes'].map((title, i) => [title, '2025 2024', `Body ${'abcd'[i]}`, 'More', 'And']);
+    expect(dropFurniture(pages).every((lines) => lines.includes('2025 2024'))).toBe(true);
+  });
+
   it('keeps the currency line on every page, and drops a page number printed twice', () => {
     const currency = 'Expressed in US dollars';
     const pages = ['Loss', 'Cash flows', 'Equity', 'Notes'].map((title, i) => [

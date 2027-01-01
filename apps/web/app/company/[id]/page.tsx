@@ -315,7 +315,7 @@ export default async function CompanyPage({
         <section>
           <h2 id="money">Its money</h2>
           <p className="lead">
-            Every bar is a figure the company reported to the US stock market regulator. Point at a
+            Every bar is a figure from the company&rsquo;s own official reports. Point at a
             year, or tap it, for details.
             {thesis && years.length > 0 &&
               ` The newest full year here is ${yearPhrase(years.at(-1)!.periodEnd)}. The research above may quote newer reports.`}

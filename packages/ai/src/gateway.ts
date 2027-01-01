@@ -1,12 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { ZodType, ZodTypeDef } from 'zod';
-import {
-  OPENROUTER_ENDPOINT,
-  OPENROUTER_PROVIDER,
-  buildRequestBody,
-  parseResponseBody,
-  requestHeaders,
-} from './openrouter.ts';
+import { anthropic, servedByAnthropic } from './anthropic.ts';
+import { openrouter } from './openrouter.ts';
+import type { Provider, ProviderUsage } from './provider.ts';
 import { zodToJsonSchema } from './json-schema.ts';
 
 /**
@@ -18,26 +14,57 @@ import { zodToJsonSchema } from './json-schema.ts';
 
 export type ModelTier = 'cheap' | 'strong';
 
-/** OpenRouter slugs, checked against its published model list. */
-export const ROUTING: Record<ModelTier, string> = {
-  cheap: 'anthropic/claude-haiku-4.5',
-  strong: 'anthropic/claude-opus-5',
+/**
+ * OpenRouter slugs, checked against its published model list. The first model
+ * of a tier answers; the rest are asked in order when it cannot. The second is
+ * the model the tier used before, the third comes from another maker, so that
+ * neither a bad release nor an outage at one company stops a run. A model
+ * Anthropic serves is asked there first and on OpenRouter second.
+ */
+export const ROUTING: Record<ModelTier, readonly [string, ...string[]]> = {
+  cheap: ['anthropic/claude-haiku-5.5', 'anthropic/claude-haiku-4.5', 'google/gemini-helium'],
+  strong: ['anthropic/claude-opus-5.6', 'anthropic/claude-opus-5', 'openai/gpt-6.2-sol'],
 };
 
-/**
- * The most a routed model charges, in dollars per million tokens, taken from
- * OpenRouter's dearest regional endpoint (December 2026). Used only to reserve
- * budget before a call; what is recorded is always what the provider reports.
- * A model that is not listed is assumed to be the dearest one here.
- */
-const PRICE_CEILING: Record<string, { input: number; output: number }> = {
-  [ROUTING.cheap]: { input: 1.1, output: 5.5 },
-  [ROUTING.strong]: { input: 5.5, output: 27.5 },
+interface ModelTraits {
+  /**
+   * The most the model charges, in dollars per million tokens, taken from
+   * OpenRouter's dearest regional endpoint (January 2027), which is no less than
+   * Anthropic's own price. Used only to reserve budget before a call.
+   */
+  input: number;
+  output: number;
+  /** False for a model that answers a forced tool call with a 400. */
+  forcedTool: boolean;
+}
+
+const PROVIDERS: Record<string, Provider> = { anthropic, openrouter };
+
+const providersFor = (model: string): Provider[] =>
+  servedByAnthropic(model) ? [anthropic, openrouter] : [openrouter];
+
+const MODELS: Record<string, ModelTraits> = {
+  // Anthropic charges prompts over 100K tokens five times as much; this is that price.
+  'anthropic/claude-haiku-5.5': { input: 0.55, output: 2.75, forcedTool: true },
+  'anthropic/claude-haiku-4.5': { input: 1.1, output: 5.5, forcedTool: true },
+  'google/gemini-helium': { input: 1.65, output: 8.25, forcedTool: true },
+  'anthropic/claude-opus-5.6': { input: 4.4, output: 22, forcedTool: false },
+  'anthropic/claude-opus-5': { input: 5.5, output: 27.5, forcedTool: true },
+  'openai/gpt-6.2-sol': { input: 2.4, output: 12, forcedTool: true },
 };
+
+/** A model that is not listed is assumed to cost as much as the dearest one here. */
+const UNLISTED: ModelTraits = {
+  input: Math.max(...Object.values(MODELS).map((m) => m.input)),
+  output: Math.max(...Object.values(MODELS).map((m) => m.output)),
+  forcedTool: true,
+};
+
+const traitsOf = (model: string): ModelTraits => MODELS[model] ?? UNLISTED;
 
 /** An upper estimate of one call: a token is never taken to exceed 3 bytes. */
 export function maxCostUsd(call: PreparedRequest): number {
-  const price = PRICE_CEILING[call.model] ?? PRICE_CEILING[ROUTING.strong]!;
+  const price = traitsOf(call.model);
   const inputTokens = Buffer.byteLength(call.body) / 3;
   return (inputTokens * price.input + call.maxTokens * price.output) / 1e6;
 }
@@ -56,7 +83,8 @@ export const TASK_TIERS: Record<ModelTask, ModelTier> = {
   verification: 'strong',
 };
 
-export function modelFor(task: ModelTask): string {
+/** The models for a task, in the order they are asked. */
+export function modelsFor(task: ModelTask): readonly [string, ...string[]] {
   const tier = TASK_TIERS[task];
   if (!tier) throw new Error(`no tier configured for task ${task}`);
   return ROUTING[tier];
@@ -94,7 +122,7 @@ export interface ModelRequest<T> {
   schema: ZodType<T, ZodTypeDef, unknown>;
   toolName?: string;
   maxTokens?: number;
-  /** Pins the model instead of routing, so a re-run can use the original. */
+  /** Pins one model, with no fallback, so a re-run can use the original. */
   model?: string;
 }
 
@@ -115,11 +143,23 @@ export interface PreparedCall<T> extends PreparedRequest {
   schema: ZodType<T, ZodTypeDef, unknown>;
 }
 
-export function prepareCall<T>(request: ModelRequest<T>): PreparedCall<T> {
-  const model = request.model ?? modelFor(request.task);
+/**
+ * The same question for every model and provider that may answer it, in order.
+ * It lists them all whether or not a key is set, because a stored answer can
+ * be replayed without one; `canSend` says which can be asked live.
+ */
+export function prepareCalls<T>(request: ModelRequest<T>): [PreparedCall<T>, ...PreparedCall<T>[]] {
+  const models = request.model ? [request.model] : modelsFor(request.task);
+  const [first, ...rest] = models.flatMap((model) =>
+    providersFor(model).map((provider) => prepareFor(request, model, provider)),
+  );
+  return [first!, ...rest];
+}
+
+function prepareFor<T>(request: ModelRequest<T>, model: string, provider: Provider): PreparedCall<T> {
   const toolName = request.toolName ?? DEFAULT_TOOL_NAME;
   const maxTokens = request.maxTokens ?? DEFAULT_MAX_TOKENS;
-  const body = buildRequestBody({
+  const body = provider.body({
     model,
     system: request.system,
     user: request.user,
@@ -127,15 +167,16 @@ export function prepareCall<T>(request: ModelRequest<T>): PreparedCall<T> {
     schema: zodToJsonSchema(request.schema),
     maxTokens,
     temperature: TEMPERATURE,
+    forceTool: traitsOf(model).forcedTool,
   });
   return {
-    provider: OPENROUTER_PROVIDER,
+    provider: provider.name,
     model,
     toolName,
     temperature: TEMPERATURE,
     maxTokens,
     body,
-    requestHash: sha256(`${OPENROUTER_PROVIDER}\n${body}`),
+    requestHash: sha256(`${provider.name}\n${body}`),
     schema: request.schema,
   };
 }
@@ -161,8 +202,10 @@ const fetchTransport: Transport = async (url, init) => {
     // No connection means no request, so nothing was charged. Any other
     // failure, a timeout above all, may have come after the model ran.
     const code = ((error as Error).cause as { code?: string } | undefined)?.code;
-    const message = `openrouter could not be reached: ${code ?? (error as Error).message}`;
-    if (code === 'ENOTFOUND' || code === 'ECONNREFUSED' || code === 'EAI_AGAIN') throw new NotChargedError(message);
+    const message = `${new URL(url).hostname} could not be reached: ${code ?? (error as Error).message}`;
+    if (code === 'ENOTFOUND' || code === 'ECONNREFUSED' || code === 'EAI_AGAIN') {
+      throw new NoProviderError(message);
+    }
     throw new Error(message, { cause: error });
   }
   return { status: response.status, body: await response.text() };
@@ -170,7 +213,12 @@ const fetchTransport: Transport = async (url, init) => {
 
 /** A call that failed before the model ran, so it cost nothing. */
 export class NotChargedError extends Error {
-  override readonly name = 'NotChargedError';
+  override readonly name: string = 'NotChargedError';
+}
+
+/** A failure no other model there would escape: no key, no credit, no connection. */
+export class NoProviderError extends NotChargedError {
+  override readonly name = 'NoProviderError';
 }
 
 /** Statuses a gateway gives when it stopped waiting for a model that may have run. */
@@ -178,27 +226,47 @@ const MAY_HAVE_RUN = new Set([408, 504, 524]);
 
 export interface SendOptions {
   transport?: Transport;
+  /** The OpenRouter key; read from the environment when absent. */
   apiKey?: string;
+  /** The Anthropic key; read from the environment when absent. */
+  anthropicApiKey?: string;
 }
+
+const providerOf = (call: PreparedRequest): Provider => {
+  const provider = PROVIDERS[call.provider];
+  if (!provider) throw new Error(`unknown provider ${call.provider}`);
+  return provider;
+};
+
+function keyFor(provider: Provider, options: SendOptions): string | undefined {
+  const given = provider === anthropic ? options.anthropicApiKey : options.apiKey;
+  return given ?? process.env[provider.keyName];
+}
+
+/** Whether there is a key to send this call with. */
+export const canSend = (call: PreparedRequest, options: SendOptions = {}): boolean =>
+  Boolean(keyFor(providerOf(call), options));
 
 export async function sendCall(
   call: PreparedRequest,
   options: SendOptions = {},
 ): Promise<{ body: string; latencyMs: number }> {
-  const apiKey = options.apiKey ?? process.env.OPENROUTER_API_KEY;
+  const provider = providerOf(call);
+  const apiKey = keyFor(provider, options);
   if (!apiKey) {
-    throw new NotChargedError('OPENROUTER_API_KEY is not set; a live call needs one, a cached call does not');
+    throw new NoProviderError(`${provider.keyName} is not set; a live call needs one, a cached call does not`);
   }
   const transport = options.transport ?? fetchTransport;
   const started = Date.now();
-  const response = await transport(OPENROUTER_ENDPOINT, {
+  const response = await transport(provider.endpoint, {
     method: 'POST',
-    headers: requestHeaders(apiKey),
+    headers: provider.headers(apiKey),
     body: call.body,
   });
   const latencyMs = Date.now() - started;
   if (response.status !== 200) {
-    const message = `openrouter returned ${response.status}: ${response.body.slice(0, 300)}`;
+    const message = `${provider.name} returned ${response.status}: ${response.body.slice(0, 300)}`;
+    if (provider.refusesAccount(response.status, response.body)) throw new NoProviderError(message);
     throw MAY_HAVE_RUN.has(response.status) ? new Error(message) : new NotChargedError(message);
   }
   return { body: response.body, latencyMs };
@@ -209,14 +277,14 @@ export interface ModelOutcome<T> {
   responseHash: string;
   inputTokens: number;
   outputTokens: number;
-  /** What the provider says the call cost. Null when it did not say. */
+  /** What the call cost. Null when the provider did not say. */
   costUsd: number | null;
   finishReason: string | null;
 }
 
 /** Zod parse of every gateway response, cached or live, without exception. */
 export function parseCall<T>(call: PreparedCall<T>, responseBody: string): ModelOutcome<T> {
-  const result = parseResponseBody(responseBody, call.toolName);
+  const result = providerOf(call).parse(responseBody, call);
   return {
     value: call.schema.parse(result.value),
     responseHash: sha256(responseBody),
@@ -226,6 +294,10 @@ export function parseCall<T>(call: PreparedCall<T>, responseBody: string): Model
     finishReason: result.finishReason,
   };
 }
+
+/** What a response used. An unusable answer was still paid for, and the log has to say so. */
+export const usageFor = (call: PreparedRequest, responseBody: string): ProviderUsage =>
+  providerOf(call).usage(responseBody, call.model);
 
 export function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex');

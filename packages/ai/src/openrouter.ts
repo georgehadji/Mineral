@@ -1,10 +1,15 @@
-import type { JsonSchema } from './json-schema.ts';
+import {
+  TOOL_DESCRIPTION,
+  notCalled,
+  systemFor,
+  type Provider,
+  type ProviderCall,
+  type ProviderResult,
+  type ProviderUsage,
+} from './provider.ts';
 
 /**
- * The one provider adapter. Everything provider-shaped lives here: the URL,
- * the headers, the tool-call convention used to get structured output, and the
- * usage fields. Swapping providers should mean writing a second file like this
- * one, not touching the gateway.
+ * OpenRouter, which reaches every model in the routing table with one key.
  *
  * OpenRouter reports what each call actually cost, so cost is a recorded fact
  * rather than a number computed from a price table that has to be kept current.
@@ -13,25 +18,6 @@ import type { JsonSchema } from './json-schema.ts';
 export const OPENROUTER_PROVIDER = 'openrouter';
 export const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 
-/** Structured output comes from a forced tool call, not from parsing prose. */
-const TOOL_DESCRIPTION = 'Record the answer in exactly this structure.';
-
-export interface OpenRouterCall {
-  model: string;
-  system: string;
-  user: string;
-  toolName: string;
-  schema: JsonSchema;
-  maxTokens: number;
-  /**
-   * Omitted from the body entirely when null. The newer Anthropic models reject
-   * the parameter outright -- "`temperature` is deprecated for this model" --
-   * and `require_parameters` below turns that into a 400 rather than a silent
-   * drop, so sending it to them fails the call.
-   */
-  temperature: number | null;
-}
-
 /**
  * The exact bytes sent, and the exact bytes the request hash covers. Key order
  * is fixed by this literal, so the same call always hashes the same way.
@@ -39,13 +25,13 @@ export interface OpenRouterCall {
  * require_parameters keeps the request away from any upstream endpoint that
  * would silently drop the tool definition and answer in prose instead.
  */
-export function buildRequestBody(call: OpenRouterCall): string {
+export function buildRequestBody(call: ProviderCall): string {
   return JSON.stringify({
     model: call.model,
     max_tokens: call.maxTokens,
     ...(call.temperature === null ? {} : { temperature: call.temperature }),
     messages: [
-      { role: 'system', content: call.system },
+      { role: 'system', content: systemFor(call) },
       { role: 'user', content: call.user },
     ],
     tools: [
@@ -54,7 +40,7 @@ export function buildRequestBody(call: OpenRouterCall): string {
         function: { name: call.toolName, description: TOOL_DESCRIPTION, parameters: call.schema },
       },
     ],
-    tool_choice: { type: 'function', function: { name: call.toolName } },
+    tool_choice: call.forceTool ? { type: 'function', function: { name: call.toolName } } : 'auto',
     provider: { require_parameters: true },
   });
 }
@@ -70,16 +56,6 @@ export function requestHeaders(apiKey: string, siteUrl = process.env.OPENROUTER_
   return headers;
 }
 
-export interface ProviderResult {
-  /** The tool arguments, still unvalidated: the schema parse happens above. */
-  value: unknown;
-  inputTokens: number;
-  outputTokens: number;
-  /** What the call actually cost, as reported by the provider. */
-  costUsd: number | null;
-  finishReason: string | null;
-}
-
 interface ToolCall {
   type?: string;
   function?: { name?: string; arguments?: string };
@@ -89,12 +65,6 @@ interface OpenRouterResponse {
   error?: { code?: number | string; message?: string };
   choices?: { finish_reason?: string | null; message?: { tool_calls?: ToolCall[] } }[];
   usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
-}
-
-export interface ProviderUsage {
-  inputTokens: number | null;
-  outputTokens: number | null;
-  costUsd: number | null;
 }
 
 /**
@@ -126,8 +96,7 @@ export function parseResponseBody(body: string, toolName: string): ProviderResul
   const finishReason = choice?.finish_reason ?? null;
   const call = choice?.message?.tool_calls?.find((c) => c.function?.name === toolName);
   if (!call?.function?.arguments) {
-    const truncated = finishReason === 'length' ? ', stopped at the token limit so the answer was cut off' : '';
-    throw new Error(`the model did not call ${toolName}${truncated}`);
+    throw notCalled(toolName, finishReason === 'length');
   }
 
   let value: unknown;
@@ -145,3 +114,17 @@ export function parseResponseBody(body: string, toolName: string): ProviderResul
     finishReason,
   };
 }
+
+/** The key is refused, or the account has no credit. */
+const ACCOUNT_REFUSED = new Set([401, 402]);
+
+export const openrouter: Provider = {
+  name: OPENROUTER_PROVIDER,
+  endpoint: OPENROUTER_ENDPOINT,
+  keyName: 'OPENROUTER_API_KEY',
+  headers: (apiKey) => requestHeaders(apiKey),
+  body: buildRequestBody,
+  parse: (body, { toolName }) => parseResponseBody(body, toolName),
+  usage: usageOf,
+  refusesAccount: (status) => ACCOUNT_REFUSED.has(status),
+};

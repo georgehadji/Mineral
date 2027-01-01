@@ -4,19 +4,19 @@ export {
   buildRequestBody,
   parseResponseBody,
   requestHeaders,
-  usageOf,
-  type OpenRouterCall,
-  type ProviderResult,
-  type ProviderUsage,
 } from './openrouter.ts';
+export type { ProviderCall, ProviderResult, ProviderUsage } from './provider.ts';
 export { zodToJsonSchema, type JsonSchema } from './json-schema.ts';
 export {
+  canSend,
   maxCostUsd,
-  modelFor,
+  modelsFor,
   parseCall,
-  prepareCall,
+  prepareCalls,
   sendCall,
   sha256,
+  usageFor,
+  NoProviderError,
   NotChargedError,
   ROUTING,
   TASK_TIERS,

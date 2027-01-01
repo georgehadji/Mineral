@@ -8,3 +8,6 @@ else delete process.env.DATABASE_URL;
 
 // The suites share one ledger and stub the provider; the cap has its own tests.
 process.env.MINERAL_DAILY_SPEND_USD = '1000000';
+
+// A key in the shell would add a provider to the calls these tests count.
+delete process.env.ANTHROPIC_API_KEY;

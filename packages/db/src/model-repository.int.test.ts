@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { Transport } from '@mineral/ai';
+import { ROUTING, type Transport } from '@mineral/ai';
 import { createPool, type Pool } from './client.ts';
 import { callModel } from './model-repository.ts';
 
@@ -239,5 +239,105 @@ describe.skipIf(!url)('the model gateway', () => {
     expect(result.cached).toBe(false);
     expect(calls).toBe(before + 1);
     expect((await ask({ user })).cached).toBe(true);
+  });
+
+  describe('fallbacks', () => {
+    /** Answers from the model at `position` on; the ones before it fail as told. */
+    const scripted = (fail: { status: number; body: string }, position: number) => {
+      const asked: string[] = [];
+      const send: Transport = async (url, init) => {
+        asked.push(JSON.parse(init.body).model);
+        return asked.length > position ? transport(url, init) : fail;
+      };
+      return { asked, send };
+    };
+    const chain = ROUTING.strong;
+    const routed = (user: string, send: Transport) =>
+      ask({ task: 'synthesis', model: undefined, user: `${user} ${run}.`, transport: send });
+
+    afterAll(async () => {
+      await pool.query(
+        `delete from research.model_cache where request_body like $1`,
+        [`%Run ${run}.%`],
+      );
+    });
+
+    it('asks the next model when one is down, and replays its answer for free', async () => {
+      const { asked, send } = scripted({ status: 529, body: 'overloaded' }, 1);
+      const result = await routed('Down', send);
+      expect(asked).toEqual(chain.slice(0, 2));
+      expect(result.model).toBe(chain[1]);
+
+      const again = await routed('Down', send);
+      expect(again).toMatchObject({ cached: true, model: chain[1], costUsd: 0 });
+      expect(asked).toHaveLength(2);
+    });
+
+    it('asks the next model when one answers in prose', async () => {
+      const prose = JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '253 million' } }] });
+      const { asked, send } = scripted({ status: 200, body: prose }, 1);
+      expect((await routed('Prose', send)).model).toBe(chain[1]);
+      expect(asked).toHaveLength(2);
+    });
+
+    it('names every model when none could answer', async () => {
+      const { asked, send } = scripted({ status: 503, body: 'down' }, 99);
+      await expect(routed('Nobody', send)).rejects.toThrow(
+        new RegExp(chain.map((slug) => `${slug}: .*503`).join('.*')),
+      );
+      expect(asked).toEqual(chain);
+    });
+
+    /** One reply for Anthropic's own address; everything else answers normally. */
+    const split = (own: { status: number; body: string }) => {
+      const asked: string[] = [];
+      const send: Transport = async (url, init) => {
+        const direct = url.includes('api.anthropic.com');
+        asked.push(`${direct ? 'anthropic' : 'openrouter'} ${JSON.parse(init.body).model}`);
+        return direct ? own : transport(url, init);
+      };
+      return { asked, send };
+    };
+    const both = (user: string, send: Transport) =>
+      ask({ task: 'synthesis', model: undefined, user: `${user} ${run}.`, transport: send, anthropicApiKey: 'own' });
+
+    it('uses anthropic directly and leaves openrouter alone when that works', async () => {
+      const { asked, send } = split({
+        status: 200,
+        body: JSON.stringify({
+          content: [{ type: 'tool_use', name: 'record_result', input: { revenue: 5, unit: 'USD' } }],
+          stop_reason: 'tool_use',
+          usage: { input_tokens: 1000, output_tokens: 100 },
+        }),
+      });
+      const result = await both('Direct', send);
+      expect(result).toMatchObject({ provider: 'anthropic', model: chain[0], value: { revenue: 5 } });
+      expect(result.costUsd).toBeCloseTo(0.006);
+      expect(asked).toEqual(['anthropic claude-opus-5-6']);
+      // The stored answer needs no key to replay.
+      expect((await routed('Direct', send)).cached).toBe(true);
+    });
+
+    it.each([
+      ['its key is refused', { status: 401, body: 'invalid x-api-key' }],
+      ['it is overloaded', { status: 529, body: 'overloaded' }],
+    ])('asks openrouter for the same model when %s', async (why, own) => {
+      const { asked, send } = split(own);
+      const result = await both(why, send);
+      expect(result).toMatchObject({ provider: 'openrouter', model: chain[0] });
+      expect(asked).toEqual(['anthropic claude-opus-5-6', `openrouter ${chain[0]}`]);
+    });
+
+    it('does not pay for the same bad answer twice', async () => {
+      const { asked, send } = split({ status: 200, body: JSON.stringify({ content: [], stop_reason: 'end_turn' }) });
+      await expect(both('Bad answer', send)).resolves.toMatchObject({ model: chain[2] });
+      expect(asked).toEqual(['anthropic claude-opus-5-6', 'anthropic claude-opus-5', `openrouter ${chain[2]}`]);
+    });
+
+    it('stops at once when the account itself is refused', async () => {
+      const { asked, send } = scripted({ status: 402, body: 'no credit' }, 99);
+      await expect(routed('Broke', send)).rejects.toThrow(/402/);
+      expect(asked).toHaveLength(1);
+    });
   });
 });

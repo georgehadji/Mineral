@@ -115,13 +115,15 @@ function pass(type: CheckType, claimId: UUID, message: string): CheckResult {
  * Whether a figure is the total of others the statement gives next to each
  * other: "four customers took 94%: 33%, 24%, 20% and 17%". Any two dozen
  * percentages hold some subset that adds up to anything, so only neighbours
- * count, and only ones the evidence has.
+ * count, and only ones the evidence has. A figure of another kind between them,
+ * the 2 in "Customer 2 at 24%", does not part them.
  */
 function isTotal(quantity: Quantity, stated: readonly Quantity[], isCited: (part: Quantity) => boolean): boolean {
   if (quantity.kind === 'unknown' || quantity.kind === 'multiple') return false;
-  const parts = stated.filter((other) => other !== quantity);
-  const adds = (part: Quantity) =>
-    part.kind === quantity.kind && part.unit === quantity.unit && part.direction !== 'negative' && isCited(part);
+  const parts = stated.filter(
+    (other) => other !== quantity && other.kind === quantity.kind && other.unit === quantity.unit,
+  );
+  const adds = (part: Quantity) => part.direction !== 'negative' && isCited(part);
   return parts.some((_, from) => {
     let sum = 0;
     for (let at = from; at < parts.length && adds(parts[at]!); at += 1) {

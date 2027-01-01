@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { runStatus } from '@mineral/db';
+import { chosenLang, chosenSay } from '../../../lib/chosen-lang';
+import { sayIn, type Say } from '../../../lib/lang';
 import { pool } from '../../../lib/pool';
 import { isUuid, stamp } from '../../../lib/format';
 import { retryRun } from '../../../lib/actions';
@@ -10,21 +12,21 @@ import { dateLabel, moduleWords } from '../../../lib/plain';
 import { KeepFresh, SubmitButton } from '../../controls';
 import { Confirm, Crumbs, Facts, failureText, Refusal, Status, Table } from '../../ui';
 
-export const metadata: Metadata = { title: 'Research run' };
+export const generateMetadata = async (): Promise<Metadata> => ({ title: (await chosenSay())('Research run', 'Έρευνα') });
 
-const STAGE_NAMES: Record<string, string> = {
-  verify: 'Check every statement',
-  facilities: 'Find its sites',
-  decide: 'Reach a view and a value',
-};
+const stageNames = (t: Say): Record<string, string> => ({
+  verify: t('Check every statement', 'Έλεγχος κάθε διαπίστωσης'),
+  facilities: t('Find its sites', 'Εύρεση των εγκαταστάσεων'),
+  decide: t('Reach a view and a value', 'Συμπέρασμα και αξία'),
+});
 const STOPPED = new Set(['failed', 'interrupted']);
 
 /** Where one step stands, in a word and a colour. */
-function stepWords(status: string): { tone: string; word: string } {
-  if (status === 'running') return { tone: 'on', word: 'Working on it' };
-  if (status === 'waiting' || status === 'queued') return { tone: 'ahead', word: 'Not started' };
-  if (STOPPED.has(status)) return { tone: 'bad', word: 'Stopped' };
-  return status === 'completed' ? { tone: '', word: 'Done' } : { tone: 'ahead', word: status };
+function stepWords(status: string, t: Say): { tone: string; word: string } {
+  if (status === 'running') return { tone: 'on', word: t('Working on it', 'Σε εξέλιξη') };
+  if (status === 'waiting' || status === 'queued') return { tone: 'ahead', word: t('Not started', 'Δεν ξεκίνησε') };
+  if (STOPPED.has(status)) return { tone: 'bad', word: t('Stopped', 'Σταμάτησε') };
+  return status === 'completed' ? { tone: '', word: t('Done', 'Έτοιμο') } : { tone: 'ahead', word: status };
 }
 
 export default async function RunPage({
@@ -39,6 +41,9 @@ export default async function RunPage({
   const run = await runStatus(pool, id);
   if (!run) notFound();
 
+  const lang = await chosenLang();
+  const t = sayIn(lang);
+  const names = stageNames(t);
   const { refused } = await searchParams;
   const running = [run, ...run.stages].some(({ status }) => status === 'running' || status === 'queued');
   const stopped = [run, ...run.stages].some(({ status }) => STOPPED.has(status));
@@ -48,17 +53,17 @@ export default async function RunPage({
   const due =
     !running &&
     !stopped &&
-    run.stages.length < Object.keys(STAGE_NAMES).length &&
+    run.stages.length < Object.keys(names).length &&
     (run.stages.length > 0 || justRead);
   const viewer = stopped && !running ? await currentViewer() : null;
 
   const steps = [
-    { name: 'Read the filings', status: run.status },
-    ...Object.entries(STAGE_NAMES).map(([code, name]) => ({
+    { name: t('Read the filings', 'Ανάγνωση των εκθέσεων'), status: run.status },
+    ...Object.entries(names).map(([code, name]) => ({
       name,
       status: run.stages.find(({ stage }) => stage === code)?.status ?? 'waiting',
     })),
-  ].map(({ name, status }) => ({ name, ...stepWords(status) }));
+  ].map(({ name, status }) => ({ name, ...stepWords(status, t) }));
   const now = steps.find(({ tone }) => tone === 'on');
   const reading = run.modules.find(({ status }) => status === 'running');
 
@@ -76,25 +81,31 @@ export default async function RunPage({
       )}
       <section className="opening">
         <div className="title">
-          <Crumbs trail={[[`/company/${run.companyId}`, 'The company']]} here="Research run" />
+          <Crumbs trail={[[`/company/${run.companyId}`, t('The company', 'Η εταιρεία')]]} here={t('Research run', 'Έρευνα')} />
           {/* One sentence, replaced whole, so a screen reader hears each change once. */}
           <h1>
             <span role="status" aria-atomic="true">
               {running
-                ? 'The research is under way'
+                ? t('The research is under way', 'Η έρευνα είναι σε εξέλιξη')
                 : stopped
-                  ? 'The research stopped before it was finished'
+                  ? t('The research stopped before it was finished', 'Η έρευνα σταμάτησε πριν τελειώσει')
                   : due
-                    ? 'The next step is about to start'
+                    ? t('The next step is about to start', 'Το επόμενο βήμα ξεκινάει σε λίγο')
                     : run.stages.length > 0
-                      ? 'The research is finished'
-                      : 'The filings are read, and the later steps have not run'}
+                      ? t('The research is finished', 'Η έρευνα τελείωσε')
+                      : t(
+                        'The filings are read, and the later steps have not run',
+                        'Οι εκθέσεις διαβάστηκαν, αλλά τα επόμενα βήματα δεν έτρεξαν',
+                      )}
             </span>
           </h1>
           {(running || due) && (
             <p className="lead after">
-              {now === steps[0] && reading ? `It is now on the question “${moduleWords(reading.code)}” ` : ''}
-              This page updates itself.
+              {now === steps[0] && reading ? t(
+                `It is now on the question “${moduleWords(reading.code, lang)}” `,
+                `Τώρα δουλεύει την ερώτηση «${moduleWords(reading.code, lang)}» `,
+              ) : ''}
+              {t('This page updates itself.', 'Η σελίδα ανανεώνεται μόνη της.')}
             </p>
           )}
         </div>
@@ -110,51 +121,57 @@ export default async function RunPage({
 
       {run.thesisVersionId && (
         <p className="after actions">
-          <Link className="press" href={`/company/${run.companyId}`}>Read what the research found</Link>
+          <Link className="press" href={`/company/${run.companyId}`}>{t(
+            'Read what the research found',
+            'Διάβασε τι βρήκε η έρευνα',
+          )}</Link>
         </p>
       )}
 
       {STOPPED.has(run.status) && (
         <p className="error" role="alert">
-          {failureText(run.status === 'interrupted' ? 'interrupted' : run.failure)}
+          {failureText(run.status === 'interrupted' ? 'interrupted' : run.failure, t)}
         </p>
       )}
       <Refusal code={refused} />
       {viewer && (
         <Confirm
-          ask="Try again from where it stopped"
-          why="This keeps what is already done and pays for AI model calls only for the rest. It cannot be undone."
+          ask={t('Try again from where it stopped', 'Δοκίμασε ξανά από εκεί που σταμάτησε')}
+          why={t(
+            'This keeps what is already done and pays for AI model calls only for the rest. It cannot be undone.',
+            'Κρατάει ό,τι έχει γίνει και πληρώνει κλήσεις σε μοντέλα AI μόνο για το υπόλοιπο. Δεν αναιρείται.',
+          )}
         >
           <form action={retryRun} className="inline">
             <input type="hidden" name="runId" value={run.runId} />
-            <SubmitButton pending="Starting…">Yes, try again</SubmitButton>
+            <SubmitButton pending={t('Starting…', 'Ξεκινάει…')}>{t('Yes, try again', 'Ναι, δοκίμασε ξανά')}</SubmitButton>
           </form>
         </Confirm>
       )}
 
       {run.stages.length > 0 && (
         <section className="split">
-          <h2>After the research</h2>
-          <Table label="Steps after the research" wide>
+          <h2>{t('After the research', 'Μετά την έρευνα')}</h2>
+          <Table label={t('Steps after the research', 'Βήματα μετά την έρευνα')} wide>
             <thead>
               <tr>
-                <th scope="col">Stage</th>
-                <th scope="col">Status</th>
-                <th scope="col">Attempt</th>
-                <th scope="col">Problem</th>
+                <th scope="col">{t('Stage', 'Βήμα')}</th>
+                <th scope="col">{t('Status', 'Κατάσταση')}</th>
+                <th scope="col">{t('Attempt', 'Προσπάθεια')}</th>
+                <th scope="col">{t('Problem', 'Πρόβλημα')}</th>
               </tr>
             </thead>
             <tbody>
               {run.stages.map((stage) => (
                 <tr key={stage.stage}>
-                  <td>{STAGE_NAMES[stage.stage] ?? stage.stage}</td>
+                  <td>{names[stage.stage] ?? stage.stage}</td>
                   <td>
                     <Status status={stage.status} />
                   </td>
                   <td className="num">{stage.attempt}</td>
                   <td className="sub">
                     {STOPPED.has(stage.status) &&
-                      failureText(stage.status === 'interrupted' ? 'interrupted' : stage.failure)}
+                      failureText(stage.status === 'interrupted' ? 'interrupted' : stage.failure, t)}
                   </td>
                 </tr>
               ))}
@@ -164,32 +181,35 @@ export default async function RunPage({
       )}
 
       <section className="split">
-      <h2>The questions it asks</h2>
+      <h2>{t('The questions it asks', 'Οι ερωτήσεις που κάνει')}</h2>
       {run.modules.length === 0 ? (
         <p className="lead">
           {running
-            ? 'Nothing has started yet. The first question appears here within a few seconds.'
-            : 'It stopped before the first question.'}
+            ? t(
+              'Nothing has started yet. The first question appears here within a few seconds.',
+              'Δεν ξεκίνησε κάτι ακόμα. Η πρώτη ερώτηση θα εμφανιστεί εδώ σε λίγα δευτερόλεπτα.',
+            )
+            : t('It stopped before the first question.', 'Σταμάτησε πριν από την πρώτη ερώτηση.')}
         </p>
       ) : (
-      <Table label="Research modules" wide>
+      <Table label={t('Research modules', 'Ερωτήσεις της έρευνας')} wide>
         <thead>
           <tr>
-            <th scope="col">Question</th>
-            <th scope="col">Status</th>
-            <th scope="col">Attempt</th>
-            <th scope="col">Started</th>
+            <th scope="col">{t('Question', 'Ερώτηση')}</th>
+            <th scope="col">{t('Status', 'Κατάσταση')}</th>
+            <th scope="col">{t('Attempt', 'Προσπάθεια')}</th>
+            <th scope="col">{t('Started', 'Ξεκίνησε')}</th>
           </tr>
         </thead>
         <tbody>
           {run.modules.map((module) => (
             <tr key={`${module.code}-${module.attempt}`}>
-              <td>{moduleWords(module.code)}</td>
+              <td>{moduleWords(module.code, lang)}</td>
               <td>
                 <Status status={module.status} />
               </td>
               <td className="num">{module.attempt}</td>
-              <td className="num sub">{stamp(module.startedAt)}</td>
+              <td className="num sub">{stamp(module.startedAt, lang)}</td>
             </tr>
           ))}
         </tbody>
@@ -198,21 +218,24 @@ export default async function RunPage({
       </section>
 
       <details className="expert">
-        <summary>Details for experts</summary>
+        <summary>{t('Details for experts', 'Λεπτομέρειες για ειδικούς')}</summary>
         <Facts
           rows={[
-            ['Run', <code key="run">{run.runId.slice(0, 8)}</code>],
-            ['Status', <Status key="status" status={run.status} />],
-            ['As of', dateLabel(run.asOfDate)],
-            ['Depth', run.depthMode],
-            ['Statements', String(run.claims)],
-            ['Asked for', stamp(run.requestedAt)],
-            ['Started', run.startedAt && stamp(run.startedAt)],
-            ['Finished', run.completedAt && stamp(run.completedAt)],
+            [t('Run', 'Έρευνα'), <code key="run">{run.runId.slice(0, 8)}</code>],
+            [t('Status', 'Κατάσταση'), <Status key="status" status={run.status} />],
+            [t('As of', 'Με στοιχεία έως'), dateLabel(run.asOfDate, lang)],
+            [t('Depth', 'Βάθος'), run.depthMode],
+            [t('Statements', 'Διαπιστώσεις'), String(run.claims)],
+            [t('Asked for', 'Ζητήθηκε'), stamp(run.requestedAt, lang)],
+            [t('Started', 'Ξεκίνησε'), run.startedAt && stamp(run.startedAt, lang)],
+            [t('Finished', 'Τελείωσε'), run.completedAt && stamp(run.completedAt, lang)],
             [
-              'Left out, date unknown',
+              t('Left out, date unknown', 'Έμειναν έξω, άγνωστη ημερομηνία'),
               run.undated.documents + run.undated.facts > 0 &&
-                `${run.undated.documents} documents and ${run.undated.facts} figures`,
+                t(
+                  `${run.undated.documents} documents and ${run.undated.facts} figures`,
+                  `${run.undated.documents} έγγραφα και ${run.undated.facts} στοιχεία`,
+                ),
             ],
           ]}
         />

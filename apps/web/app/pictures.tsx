@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import Image from 'next/image';
+import { chosenSay } from '../lib/chosen-lang';
 import { logoOf, picturesOf } from '../lib/pictures';
 
 type Shown = ReturnType<typeof picturesOf>[number];
@@ -67,16 +68,22 @@ export function Opening({
 }
 
 /** Who took the photographs on this page. The licences ask for exactly this. */
-export function Credits({ pictures }: { pictures: readonly Shown[] }) {
+export async function Credits({ pictures }: { pictures: readonly Shown[] }) {
   if (pictures.length === 0) return null;
+  const t = await chosenSay();
   return (
     <details className="credits">
-      <summary>Photo credits</summary>
-      <p>The photographs are resized, and some are cropped.</p>
+      <summary>{t('Photo credits', 'Ποιος τράβηξε τις φωτογραφίες')}</summary>
+      <p>
+        {t(
+          'The photographs are resized, and some are cropped.',
+          'Οι φωτογραφίες έχουν αλλάξει μέγεθος και μερικές είναι κομμένες.',
+        )}
+      </p>
       <ul>
         {pictures.map((picture) => (
           <li key={picture.name}>
-            <a href={picture.source}>{picture.caption}</a>, by {picture.author} (
+            <a href={picture.source}>{picture.caption}</a>, {t('by', 'από')} {picture.author} (
             <a href={picture.licenseUrl}>{picture.license}</a>)
           </li>
         ))}

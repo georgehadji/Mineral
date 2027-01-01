@@ -29,8 +29,8 @@
   --loss: light-dark(#c0392f, #e0604f);
   --leaf: light-dark(#3f7d1f, #6fae4a);
 
-  --slab: var(--font-slab), ui-serif, Georgia, serif;
-  --sans: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  --slab: var(--font-slab-greek), var(--font-slab), ui-serif, Georgia, serif;
+  --sans: var(--font-sans-greek), var(--font-sans), ui-sans-serif, system-ui, sans-serif;
   --small: 1rem;
   --base: 1.125rem;
   --large: 1.375rem;
@@ -240,6 +240,19 @@ header.top .who {
   color: var(--dim);
   font-size: var(--small);
   overflow-wrap: anywhere;
+}
+
+header.top .language button {
+  min-height: var(--press);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font-weight: 400;
+}
+header.top .language button:hover {
+  color: var(--text);
+  text-decoration: underline;
 }
 
 header.top .theme {
@@ -1345,19 +1358,20 @@ label {
   header.top .spacer {
     display: none;
   }
-  header.top .theme {
+  header.top .language {
     margin-left: auto;
   }
 }
 @media (max-width: 560px) {
-  /* The name and the button share the first line; the links go under it. */
+  /* The name and the two buttons share the first line; the links go under it. */
   header.top > * {
     order: 1;
   }
   header.top .brand {
     order: 0;
-    flex: 1 0 calc(100% - 80px);
+    flex: 1 0 calc(100% - 190px);
   }
+  header.top .language,
   header.top .theme {
     order: 0;
   }

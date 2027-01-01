@@ -35,8 +35,10 @@ describe('drawChain', () => {
 });
 
 it('writes lists and countries as words', () => {
-  expect(list(['iron', 'boron'])).toBe('iron and boron');
-  expect(inCountry('US')).toBe(' in the United States');
-  expect(inCountry('AU')).toBe(' in Australia');
-  expect(inCountry(null)).toBe('');
+  expect(list(['iron', 'boron'], 'en')).toBe('iron and boron');
+  expect(inCountry('US', 'en')).toBe(' in the United States');
+  expect(inCountry('AU', 'en')).toBe(' in Australia');
+  expect(inCountry(null, 'en')).toBe('');
+  expect(list(['σίδηρος', 'βόριο'], 'el')).toBe('σίδηρος και βόριο');
+  expect(inCountry('AU', 'el')).toBe(', Αυστραλία');
 });

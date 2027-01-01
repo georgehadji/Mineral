@@ -1,6 +1,6 @@
 'use server';
 
-import { headers } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { CORE_RECIPE, DEFAULT_RUN_LIMITS } from '@mineral/research';
 import {
@@ -12,6 +12,7 @@ import {
 } from '@mineral/db';
 import { auth } from './auth';
 import { isUuid } from './format';
+import { LANG_COOKIE, readLang } from './lang';
 import { pool } from './pool';
 import { currentViewer } from './session';
 
@@ -73,4 +74,13 @@ export async function retryRun(formData: FormData): Promise<void> {
 export async function signOut(): Promise<void> {
   await auth.api.signOut({ headers: await headers() });
   redirect('/');
+}
+
+/** Setting the cookie makes Next draw the page again, in the new language and in place. */
+export async function setLanguage(formData: FormData): Promise<void> {
+  (await cookies()).set(LANG_COOKIE, readLang(String(formData.get('lang'))), {
+    path: '/',
+    sameSite: 'lax',
+    maxAge: 31_536_000,
+  });
 }

@@ -3,7 +3,10 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { supplyChain, type FacilityView, type MaterialView } from '@mineral/db';
-import { ABOUT, drawChain, inCountry, list } from '../../../lib/chain';
+import { chosenLang, chosenSay } from '../../../lib/chosen-lang';
+import { sayIn, type Say } from '../../../lib/lang';
+import { named } from '../../../lib/vocabulary';
+import { aboutMaterial, drawChain, inCountry, list } from '../../../lib/chain';
 import { pool } from '../../../lib/pool';
 import { exact, pct, stamp } from '../../../lib/format';
 import { dateLabel } from '../../../lib/plain';
@@ -12,29 +15,52 @@ import { Credits, Opening } from '../../pictures';
 import { Crumbs, Table } from '../../ui';
 import css from './chain.module.css';
 
-export const metadata: Metadata = { title: 'Supply chain' };
+export const generateMetadata = async (): Promise<Metadata> => ({
+  title: (await chosenSay())('Supply chain', 'Εφοδιαστική αλυσίδα'),
+});
 
 /** What each metal does in a magnet. */
-const METALS = [
-  { symbol: 'Nd', picture: 'neodymium', does: 'gives the magnet most of its strength.' },
-  { symbol: 'Pr', picture: 'praseodymium', does: 'can take the place of some of the neodymium.' },
-  { symbol: 'Dy', picture: 'dysprosium', does: 'keeps the magnet strong when it gets hot.' },
-  { symbol: 'Tb', picture: 'terbium', does: 'does the same as dysprosium, and is rarer.' },
+const metalsIn = (t: Say) => [
+  { symbol: 'Nd', picture: 'neodymium', does: t(
+    'gives the magnet most of its strength.',
+    'δίνει στον μαγνήτη την περισσότερη δύναμή του.',
+  ) },
+  { symbol: 'Pr', picture: 'praseodymium', does: t(
+    'can take the place of some of the neodymium.',
+    'μπορεί να πάρει τη θέση ενός μέρους του νεοδυμίου.',
+  ) },
+  { symbol: 'Dy', picture: 'dysprosium', does: t(
+    'keeps the magnet strong when it gets hot.',
+    'κρατάει τον μαγνήτη ισχυρό όταν ζεσταίνεται.',
+  ) },
+  { symbol: 'Tb', picture: 'terbium', does: t(
+    'does the same as dysprosium, and is rarer.',
+    'κάνει το ίδιο με το δυσπρόσιο και είναι πιο σπάνιο.',
+  ) },
 ];
 
-const STATUS: Record<string, string> = { operating: 'Operating', planned: 'Planned' };
+const statuses = (t: Say): Record<string, string> => ({
+  operating: t('Operating', 'Λειτουργεί'),
+  planned: t('Planned', 'Σχεδιάζεται'),
+});
 
 /** A named site from a filing. It carries no quantity, and a status the filing
  *  does not give is said to be missing rather than left out. */
-function Site({ site }: { site: FacilityView }) {
+async function Site({ site }: { site: FacilityView }) {
+  const lang = await chosenLang();
+  const t = sayIn(lang);
+  const status = site.status && statuses(t)[site.status];
   return (
     <li>
       <Link href={`/company/${site.companyId}`}>{site.commonName ?? site.legalName}</Link>
       <span>
         {site.name}
-        {inCountry(site.countryCode)}.{' '}
-        {site.status && STATUS[site.status] ? `${STATUS[site.status]}.` : 'Status not on record.'}
-        {!site.materialCode && site.facilityType && ` It is on record as ${site.facilityType}, so it may make something else.`}
+        {inCountry(site.countryCode, lang)}.{' '}
+        {status ? `${status}.` : t('Status not on record.', 'Η κατάστασή του δεν είναι γνωστή.')}
+        {!site.materialCode && site.facilityType && t(
+            ` It is on record as ${site.facilityType}, so it may make something else.`,
+            ` Είναι καταχωρημένο ως «${site.facilityType}», άρα ίσως παράγει κάτι άλλο.`,
+          )}
       </span>
     </li>
   );
@@ -59,25 +85,28 @@ export default async function SupplyChainPage({
   const { code } = await params;
   const chain = await supplyChain(pool, code);
   if (!chain) notFound();
+  const lang = await chosenLang();
+  const t = sayIn(lang);
 
   const { rows, main, branches, loops, start, end } = drawChain(chain.materials);
   const focus = rows.find((material) => material.code === chain.focus);
-  const about = ABOUT[chain.focus];
-  const names = new Map(rows.map((material) => [material.code, material.name]));
+  const about = aboutMaterial(chain.focus, lang);
+  const names = new Map(rows.map((material) => [material.code, named(material, lang)]));
   const measured = rows.filter((material) => material.producers.length > 0);
 
+  const focusName = focus ? named(focus, lang) : chain.focus;
   const pair = chain.focus === 'ndpr_oxide';
-  const hero = picturesOf([about?.picture ?? focus?.stage?.code ?? ''])[0];
+  const hero = picturesOf([about?.picture ?? focus?.stage?.code ?? ''], lang)[0];
   // The material in the title has its photograph at the top of the page, and
   // the metals have theirs further down.
   const photoOf = (material: MaterialView) =>
     material.code === chain.focus || material.stage?.code === 'metal'
       ? undefined
-      : picturesOf([material.stage?.code ?? ''])[0];
+      : picturesOf([material.stage?.code ?? ''], lang)[0];
 
   const inFocus = new Set(focus?.elements.map((element) => element.symbol));
-  const metals = METALS.flatMap((metal) => {
-    const picture = picturesOf([metal.picture])[0];
+  const metals = metalsIn(t).flatMap((metal) => {
+    const picture = picturesOf([metal.picture], lang)[0];
     return picture ? [{ ...metal, picture, here: inFocus.has(metal.symbol) }] : [];
   });
   const shown = [
@@ -95,10 +124,10 @@ export default async function SupplyChainPage({
     if (ahead.length === 0 || (main.has(material.code) && ahead.length === 1 && ahead[0] === next?.code)) return null;
     return (
       <p className={css.onward}>
-        Goes into{' '}
+        {t('Goes into', 'Πηγαίνει σε:')}{' '}
         {ahead.map((one, index) => (
           <span key={one}>
-            {index > 0 && (index === ahead.length - 1 ? ' and ' : ', ')}
+            {index > 0 && (index === ahead.length - 1 ? t(' and ', ' και ') : ', ')}
             <Link href={`/supply-chain/${one}`}>{names.get(one)}</Link>
           </span>
         ))}
@@ -110,10 +139,13 @@ export default async function SupplyChainPage({
   return (
     <>
       <Opening
-        title={about?.title ?? focus?.name ?? chain.focus}
-        crumbs={<Crumbs here="Supply chain" />}
+        title={about?.title ?? (focus && named(focus, lang)) ?? chain.focus}
+        crumbs={<Crumbs here={t('Supply chain', 'Εφοδιαστική αλυσίδα')} />}
         picture={hero}
-        caption={pair ? 'The two powders before mixing. The four unmarked piles are other rare earths.' : undefined}
+        caption={pair ? t(
+          'The two powders before mixing. The four unmarked piles are other rare earths.',
+          'Οι δύο σκόνες πριν ανακατευτούν. Οι τέσσερις σωροί χωρίς σύμβολο είναι άλλες σπάνιες γαίες.',
+        ) : undefined}
         marks={
           pair && (
             <>
@@ -126,15 +158,24 @@ export default async function SupplyChainPage({
         {pair ? (
           <>
             <p>
-              <strong className={css.symbol}>Nd</strong> is neodymium. It gives a magnet most of its strength.
+              <strong className={css.symbol}>Nd</strong>{' '}
+              {t(
+                'is neodymium. It gives a magnet most of its strength.',
+                'είναι το νεοδύμιο. Δίνει στον μαγνήτη την περισσότερη δύναμή του.',
+              )}
             </p>
             <p>
-              <strong className={css.symbol}>Pr</strong> is praseodymium. It can stand in for some of the
-              neodymium.
+              <strong className={css.symbol}>Pr</strong>{' '}
+              {t(
+                'is praseodymium. It can stand in for some of the neodymium.',
+                'είναι το πρασεοδύμιο. Μπορεί να πάρει τη θέση ενός μέρους του νεοδυμίου.',
+              )}
             </p>
             <p>
-              The two are so alike that pulling them apart often costs more than a magnet gains from
-              it. Plants sell them mixed, and magnet makers use them that way.
+              {t(
+                'The two are so alike that pulling them apart often costs more than a magnet gains from it. Plants sell them mixed, and magnet makers use them that way.',
+                'Τα δύο μοιάζουν τόσο, που το να τα χωρίσεις συχνά κοστίζει περισσότερο από όσο κερδίζει ένας μαγνήτης. Τα εργοστάσια τα πουλούν μαζί και οι κατασκευαστές μαγνητών τα χρησιμοποιούν έτσι.',
+              )}
             </p>
           </>
         ) : (
@@ -143,10 +184,12 @@ export default async function SupplyChainPage({
       </Opening>
 
       <section>
-        <h2>From rock to motor, and back again</h2>
+        <h2>{t('From rock to motor, and back again', 'Από την πέτρα στον κινητήρα, και πάλι πίσω')}</h2>
         <p className="lead">
-          Follow the line down. At each stop one material becomes the next. The companies beside it have
-          named a site there in a filing.
+          {t(
+            'Follow the line down. At each stop one material becomes the next. The companies beside it have named a site there in a filing.',
+            'Ακολούθησε τη γραμμή προς τα κάτω. Σε κάθε στάση ένα υλικό γίνεται το επόμενο. Οι εταιρείες δίπλα έχουν δηλώσει εκεί εγκατάσταση σε έκθεσή τους.',
+          )}
         </p>
         <div className={css.chain} style={{ gridTemplateRows: `repeat(${rows.length}, auto)` }}>
           <div className={css.line} style={{ gridRow: `${start} / ${end}` }} aria-hidden="true">
@@ -170,17 +213,21 @@ export default async function SupplyChainPage({
                   className={`${here ? css.here : ''} ${main.has(material.code) ? '' : css.aside}`}
                   aria-current={here ? 'true' : undefined}
                 >
-                  <span className={css.stage}>{material.stage?.name ?? 'No stage on record'}</span>
+                  <span className={css.stage}>{material.stage ? named(material.stage, lang) : t('No stage on record', 'Άγνωστο βήμα')}</span>
                   <span className={css.stop} aria-hidden="true" />
                   <div className={css.material}>
                     <h3>
-                      {here ? material.name : <Link href={`/supply-chain/${material.code}`}>{material.name}</Link>}
+                      {here ? (
+                        named(material, lang)
+                      ) : (
+                        <Link href={`/supply-chain/${material.code}`}>{named(material, lang)}</Link>
+                      )}
                     </h3>
-                    <p>{ABOUT[material.code]?.text ?? material.description}</p>
+                    <p>{aboutMaterial(material.code, lang)?.text ?? material.description}</p>
                     {material.code === 'traction_motor' && chain.endMarkets.length > 0 && (
                       <p>
-                        These markets buy them:{' '}
-                        {list(chain.endMarkets.map((market) => market.name.toLowerCase()))}.
+                        {t('These markets buy them:', 'Τους αγοράζουν αυτές οι αγορές:')}{' '}
+                        {list(chain.endMarkets.map((market) => named(market, lang).toLowerCase()), lang)}.
                       </p>
                     )}
                     {onward(material, index + 1)}
@@ -192,7 +239,7 @@ export default async function SupplyChainPage({
                   */}
                   <div className={css.sites}>
                     {material.operators.length === 0 ? (
-                      <p>No company on record here.</p>
+                      <p>{t('No company on record here.', 'Δεν έχουμε εταιρεία εδώ.')}</p>
                     ) : (
                       <ul>
                         {material.operators.map((site) => (
@@ -215,13 +262,16 @@ export default async function SupplyChainPage({
       </section>
 
       <section>
-        <h2>Four metals make the magnet work</h2>
+        <h2>{t('Four metals make the magnet work', 'Τέσσερα μέταλλα κάνουν τον μαγνήτη να δουλεύει')}</h2>
         <p className="lead">
           {metals.every((metal) => metal.here)
-            ? `All four can be in ${focus?.name}.`
+            ? t(`All four can be in ${focusName}.`, `Και τα τέσσερα μπορεί να υπάρχουν εδώ: ${focusName}.`)
             : metals.some((metal) => metal.here)
-              ? `The larger ${metals.filter((metal) => metal.here).length === 1 ? 'photograph shows the one' : 'photographs show the ones'} in ${focus?.name}. The others reach the magnet another way.`
-              : 'This is what they look like as metals.'}
+              ? t(
+                  `The larger ${metals.filter((metal) => metal.here).length === 1 ? 'photograph shows the one' : 'photographs show the ones'} in ${focusName}. The others reach the magnet another way.`,
+                  `Οι μεγαλύτερες φωτογραφίες δείχνουν όσα υπάρχουν εδώ: ${focusName}. Τα άλλα φτάνουν στον μαγνήτη από άλλο δρόμο.`,
+                )
+              : t('This is what they look like as metals.', 'Έτσι μοιάζουν ως μέταλλα.')}
         </p>
         <ul className={css.metals}>
           {[...metals].sort((a, b) => Number(b.here) - Number(a.here)).map(({ symbol, picture, does, here }) => (
@@ -236,16 +286,23 @@ export default async function SupplyChainPage({
       </section>
 
       <section>
-        <h2>Who makes how much</h2>
+        <h2>{t('Who makes how much', 'Ποιος παράγει πόσο')}</h2>
         {measured.length === 0 ? (
           <div className="lead">
             <p>
-              No tonnage is on record for any stop on this chain, so this page can’t say which company
-              makes the most or where the supply depends on only a few.
+              {t(
+                'No tonnage is on record for any stop on this chain, so this page can’t say which company makes the most or where the supply depends on only a few.',
+                'Δεν έχουμε τόνους παραγωγής για καμία στάση αυτής της αλυσίδας, οπότε η σελίδα δεν μπορεί να πει ποια εταιρεία παράγει τα περισσότερα ή πού η προσφορά εξαρτάται από λίγους.',
+              )}
             </p>
             <p>
-              To add the first one, <Link href="/">open a company’s filing</Link>, find a sentence that
-              gives tonnes produced, and record it with <code>pnpm production:record</code>.
+              {t('To add the first one,', 'Για να προσθέσεις την πρώτη,')}{' '}
+              <Link href="/">{t('open a company’s filing', 'άνοιξε την έκθεση μιας εταιρείας')}</Link>
+              {t(
+                ', find a sentence that gives tonnes produced, and record it with',
+                ', βρες μια πρόταση που δίνει τόνους παραγωγής και κατέγραψέ τη με',
+              )}{' '}
+              <code>pnpm production:record</code>.
             </p>
           </div>
         ) : (
@@ -258,47 +315,57 @@ export default async function SupplyChainPage({
   );
 }
 
-function Output({ material }: { material: MaterialView }) {
+async function Output({ material }: { material: MaterialView }) {
+  const lang = await chosenLang();
+  const t = sayIn(lang);
   const index = material.concentration;
   // Shares are the stored run's. Dividing what is listed here would add
   // up figures for different periods, bases and units.
   const shares = new Map(index?.byProducer.map((row) => [row.label, row.share]));
   return (
     <section className={css.output}>
-      <h3>{material.name}</h3>
+      <h3>{named(material, lang)}</h3>
       {index ? (
         <>
           {index.basis && (
             <p>
-              The shares compare {index.basis} output for{' '}
-              {index.periodStart ? dateLabel(index.periodStart) : 'an unknown start'} to{' '}
-              {index.periodEnd ? dateLabel(index.periodEnd) : 'an unknown end'}.
-              {index.missing.length > 0 && ` There is no comparable figure for ${list(index.missing)}.`}
+              {t(
+                `The shares compare ${index.basis} output for ${index.periodStart ? dateLabel(index.periodStart, lang) : 'an unknown start'} to ${index.periodEnd ? dateLabel(index.periodEnd, lang) : 'an unknown end'}.`,
+                `Τα μερίδια συγκρίνουν παραγωγή (${index.basis}) από ${index.periodStart ? dateLabel(index.periodStart, lang) : 'άγνωστη αρχή'} έως ${index.periodEnd ? dateLabel(index.periodEnd, lang) : 'άγνωστο τέλος'}.`,
+              )}
+              {index.missing.length > 0 &&
+                t(
+                  ` There is no comparable figure for ${list(index.missing, lang)}.`,
+                  ` Δεν υπάρχει συγκρίσιμο ποσό για: ${list(index.missing, lang)}.`,
+                )}
             </p>
           )}
           <dl className={css.indexes}>
             {index.outputs.map((output) => (
               <div key={output.code}>
-                <dt>{output.name}</dt>
-                <dd>{exact(output.value)}</dd>
+                <dt>{named(output, lang)}</dt>
+                <dd>{exact(output.value, lang)}</dd>
               </div>
             ))}
           </dl>
         </>
       ) : (
         <p>
-          The shares are not worked out yet. Run <code>pnpm chain {material.code} --measure</code> to add
-          them.
+          {t(
+            'The shares are not worked out yet. To add them, run',
+            'Τα μερίδια δεν έχουν υπολογιστεί ακόμα. Για να προστεθούν, τρέξε',
+          )}{' '}
+          <code>pnpm chain {material.code} --measure</code>.
         </p>
       )}
-      <Table label={`Who makes ${material.name}`} wide>
+      <Table label={`${t('Who makes', 'Ποιος παράγει:')} ${named(material, lang)}`} wide>
         <thead>
           <tr>
-            <th scope="col">Company</th>
-            <th scope="col" className="num">Output</th>
-            <th scope="col" className="num">Share</th>
-            <th scope="col">Period</th>
-            <th scope="col">Source</th>
+            <th scope="col">{t('Company', 'Εταιρεία')}</th>
+            <th scope="col" className="num">{t('Output', 'Παραγωγή')}</th>
+            <th scope="col" className="num">{t('Share', 'Μερίδιο')}</th>
+            <th scope="col">{t('Period', 'Περίοδος')}</th>
+            <th scope="col">{t('Source', 'Πηγή')}</th>
           </tr>
         </thead>
         <tbody>
@@ -310,22 +377,22 @@ function Output({ material }: { material: MaterialView }) {
                   <Link href={`/company/${producer.companyId}`}>{producer.commonName ?? producer.legalName}</Link>
                 </td>
                 <td className="num">
-                  {exact(producer.quantity)} {producer.unit ?? ''}
+                  {exact(producer.quantity, lang)} {producer.unit ?? ''}
                 </td>
-                <td className="num">{share === undefined ? 'Not compared' : pct(share)}</td>
+                <td className="num">{share === undefined ? t('Not compared', 'Δεν συγκρίθηκε') : pct(share)}</td>
                 <td>
                   {producer.periodStart && producer.periodEnd
-                    ? `${dateLabel(producer.periodStart)} to ${dateLabel(producer.periodEnd)}`
+                    ? `${dateLabel(producer.periodStart, lang)} ${t('to', 'έως')} ${dateLabel(producer.periodEnd, lang)}`
                     : producer.periodEnd
-                      ? dateLabel(producer.periodEnd)
-                      : 'Not recorded'}
-                  {producer.basis ? `, ${producer.basis}` : ', basis not recorded'}
+                      ? dateLabel(producer.periodEnd, lang)
+                      : t('Not recorded', 'Δεν καταγράφηκε')}
+                  {producer.basis ? `, ${producer.basis}` : t(', basis not recorded', ', χωρίς καταγεγραμμένη βάση')}
                 </td>
                 <td>
                   {producer.sourceDocumentVersionId ? (
-                    <Link href={`/document/${producer.sourceDocumentVersionId}`}>Read the filing</Link>
+                    <Link href={`/document/${producer.sourceDocumentVersionId}`}>{t('Read the filing', 'Διάβασε την έκθεση')}</Link>
                   ) : (
-                    'None'
+                    t('None', 'Καμία')
                   )}
                 </td>
               </tr>
@@ -335,8 +402,10 @@ function Output({ material }: { material: MaterialView }) {
       </Table>
       {index && (
         <p className="sub">
-          Worked out by engine {index.engineVersion} from {index.factCode.replace(/_/g, ' ')} at{' '}
-          {index.producerCount} {index.producerCount === 1 ? 'company' : 'companies'} on {stamp(index.calculatedAt)}, in run{' '}
+          {t(
+            `Worked out by engine ${index.engineVersion} from ${index.factCode.replace(/_/g, ' ')} at ${index.producerCount} ${index.producerCount === 1 ? 'company' : 'companies'} on ${stamp(index.calculatedAt, lang)}, in run`,
+            `Υπολογίστηκε από τη μηχανή ${index.engineVersion} με βάση «${index.factCode.replace(/_/g, ' ')}» σε ${index.producerCount} ${index.producerCount === 1 ? 'εταιρεία' : 'εταιρείες'}, ${stamp(index.calculatedAt, lang)}, στον υπολογισμό`,
+          )}{' '}
           <code>{index.calculationRunId.slice(0, 8)}</code>.
         </p>
       )}

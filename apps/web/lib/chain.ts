@@ -1,4 +1,6 @@
 import type { MaterialView } from '@mineral/db';
+import type { Lang } from './lang';
+import { countryName } from './plain';
 
 type Link = Pick<MaterialView, 'code' | 'supplies' | 'stage'>;
 
@@ -66,7 +68,7 @@ export function drawChain<T extends Link>(materials: readonly T[]) {
 
 /** What the page says about a material to someone new to it. The stored
  *  description is written for a specialist, and stands in where none is here. */
-export const ABOUT: Record<string, { title: string; text: string; picture: string }> = {
+const ABOUT: Record<string, { title: string; text: string; picture: string }> = {
   rare_earth_ore: {
     title: 'Rare earth ore is rock with the magnet metals still in it',
     text: 'Rock as it leaves the mine. Lanthanum and cerium come up with the two metals a magnet needs most.',
@@ -114,14 +116,63 @@ export const ABOUT: Record<string, { title: string; text: string; picture: strin
   },
 };
 
-const LIST = new Intl.ListFormat('en', { type: 'conjunction' });
-/** "a, b, and c" */
-export const list = (words: readonly string[]): string => LIST.format(words);
+const ABOUT_GREEK: Record<string, { title: string; text: string }> = {
+  rare_earth_ore: {
+    title: 'Το μετάλλευμα είναι πέτρα που κρατάει ακόμα μέσα της τα μέταλλα των μαγνητών',
+    text: 'Η πέτρα όπως βγαίνει από το ορυχείο. Μαζί με τα δύο μέταλλα που χρειάζεται περισσότερο ένας μαγνήτης βγαίνουν λανθάνιο και δημήτριο.',
+  },
+  rare_earth_concentrate: {
+    title: 'Το συμπύκνωμα είναι μετάλλευμα χωρίς την πολλή πέτρα',
+    text: 'Το μετάλλευμα, σπασμένο και διαλεγμένο ώσπου να φύγει η πολλή άχρηστη πέτρα. Όλες οι σπάνιες γαίες είναι ακόμα ανακατεμένες.',
+  },
+  ndpr_oxide: {
+    title: 'Το οξείδιο NdPr είναι δύο μέταλλα που πουλιούνται σαν μία σκόνη',
+    text: 'Ένα εργοστάσιο διαχωρισμού βγάζει μαζί από το μείγμα το νεοδύμιο και το πρασεοδύμιο και τα πουλάει ως αυτή τη σκόνη.',
+  },
+  dysprosium_oxide: {
+    title: 'Το οξείδιο του δυσπροσίου κρατάει τον μαγνήτη ισχυρό στη ζέστη',
+    text: 'Μια βαρύτερη σπάνια γαία από το ίδιο μείγμα. Δεν περνάει από τα επόμενα βήματα και μπαίνει κατευθείαν στον μαγνήτη.',
+  },
+  ndpr_metal: {
+    title: 'Το μέταλλο NdPr είναι η σκόνη χωρίς το οξυγόνο της',
+    text: 'Η σκόνη χωρίς το οξυγόνο της. Μένει μέταλλο έτοιμο για λιώσιμο.',
+  },
+  ndfeb_alloy: {
+    title: 'Το κράμα NdFeB είναι μέταλλο NdPr λιωμένο με σίδηρο και βόριο',
+    text: 'Το μέταλλο, λιωμένο με σίδηρο και βόριο και συνήθως χυμένο σε λεπτές λωρίδες.',
+  },
+  ndfeb_magnet: {
+    title: 'Για τους μαγνήτες NdFeB υπάρχει όλη η αλυσίδα',
+    text: 'Το κράμα έγινε συμπαγής μαγνήτης, που τραβάει χωρίς καθόλου ρεύμα.',
+  },
+  traction_motor: {
+    title: 'Οι κινητήρες έλξης κάνουν την έλξη του μαγνήτη κίνηση',
+    text: 'Εδώ πιάνουν δουλειά οι μαγνήτες. Σπρώχνουν χάλκινα πηνία και ο κινητήρας γυρίζει.',
+  },
+  magnet_scrap: {
+    title: 'Οι παλιοί μαγνήτες ξαναγίνονται μέταλλο',
+    text: 'Φθαρμένοι μαγνήτες, και τα ρινίσματα που μένουν όταν κόβονται καινούργιοι.',
+  },
+};
 
-const COUNTRIES = new Intl.DisplayNames(['en'], { type: 'region' });
+export const aboutMaterial = (code: string, lang: Lang) => {
+  const words = Object.hasOwn(ABOUT, code) ? ABOUT[code] : undefined;
+  return words && { ...words, ...(lang === 'el' ? ABOUT_GREEK[code] : undefined) };
+};
+
+const LIST = {
+  en: new Intl.ListFormat('en', { type: 'conjunction' }),
+  el: new Intl.ListFormat('el', { type: 'conjunction' }),
+};
+/** "a, b, and c" */
+export const list = (words: readonly string[], lang: Lang): string => LIST[lang].format(words);
+
 /** "the United States", but "Australia" */
 export const inThe = (country: string): string => `${/^United|lands$/.test(country) ? 'the ' : ''}${country}`;
 
-/** " in the United States" */
-export const inCountry = (code: string | null): string =>
-  code ? ` in ${inThe(COUNTRIES.of(code) ?? code)}` : '';
+/** " in the United States". Greek would have to bend the name, so it follows a comma there. */
+export const inCountry = (code: string | null, lang: Lang): string => {
+  const country = countryName(code, lang);
+  if (!country) return '';
+  return lang === 'el' ? `, ${country}` : ` in ${inThe(country)}`;
+};

@@ -17,11 +17,13 @@ export const FIGURE_CODES = [
   'operating_cash_flow',
   'capital_expenditure',
   'cash_and_equivalents',
+  'short_term_investments',
   'total_debt',
   'total_assets',
   'total_liabilities',
   'stockholders_equity',
   'total_equity',
+  'preferred_equity',
 ] as const;
 export type FigureCode = (typeof FIGURE_CODES)[number];
 

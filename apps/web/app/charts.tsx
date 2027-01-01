@@ -95,6 +95,7 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
             const figure = year.figures[one.code];
             return figure ? [{ one, figure }] : [];
           });
+          const lacking = series.filter(({ code }) => !year.figures[code]);
           const label = yearLabel(year.periodEnd);
           return (
             <div
@@ -102,7 +103,7 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
               className="column"
               tabIndex={0}
               role="img"
-              aria-label={`${label}: ${figures.map(({ one, figure }) => said(one, figure)).join(', ')}`}
+              aria-label={`${label}: ${figures.map(({ one, figure }) => said(one, figure)).concat(lacking.map((one) => `no figure for ${one.label}`)).join(', ')}`}
             >
               <div className="plot">
                 <div className="zero" style={{ bottom: zero }} />
@@ -120,7 +121,7 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
                         </div>
                       ) : (
                         <span className="gap" style={{ bottom: zero }}>
-                          no figure
+                          {series.length > 1 ? '?' : 'no figure'}
                         </span>
                       )}
                     </div>
@@ -137,11 +138,17 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
                     {figure.value < 0 && one.below ? one.below.label.toLowerCase() : one.label.toLowerCase()}
                   </span>
                 ))}
+                {lacking.map(({ code, label: what }) => (
+                  <span key={code}>no figure for {what.toLowerCase()}</span>
+                ))}
               </div>
             </div>
           );
         })}
       </div>
+      {series.length > 1 && shown.some((year) => series.some(({ code }) => !year.figures[code])) && (
+        <p className="sub">A ? means we have no figure for that year. It does not mean zero.</p>
+      )}
       {absent.length > 0 && (
         <p className="sub">Not on record: {absent.map(({ label }) => label.toLowerCase()).join(', ')}.</p>
       )}

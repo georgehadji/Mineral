@@ -120,7 +120,7 @@ function cashFlow(years: readonly FiscalYearView[]): Answer {
 }
 
 function debt(balance: BalanceView | null): Answer {
-  const question = 'Could its cash pay off its debt?';
+  const question = 'Could its savings pay off its debt?';
   const held = balance?.figures.cash_and_equivalents;
   const owed = balance?.figures.total_debt;
   if (!balance || !held) return silent(question, 'recent cash figure');
@@ -133,12 +133,20 @@ function debt(balance: BalanceView | null): Answer {
       detail: `It held ${cash(held.value, held.currency)} in cash on ${when}. We have no total debt figure for that day, which does not prove there is none.`,
     };
   }
-  const covers = held.value >= owed.value;
+  const invested = balance.figures.short_term_investments;
+  const cashCovers = held.value >= owed.value;
+  const covers = cashCovers || (invested !== undefined && held.value + invested.value >= owed.value);
+  const has = invested
+    ? `${cash(held.value, held.currency)} in cash and ${cash(invested.value, invested.currency)} in short-term investments`
+    : `${cash(held.value, held.currency)} in cash`;
   return {
     question,
-    tone: covers ? 'good' : 'bad',
-    answer: covers ? 'Yes' : 'Not in full',
-    detail: `On ${when} it held ${cash(held.value, held.currency)} in cash and had ${cash(owed.value, owed.currency)} of debt.`,
+    // Cash alone falling short proves nothing while the investments are not on record.
+    tone: covers ? 'good' : invested ? 'bad' : 'none',
+    answer: cashCovers ? 'Yes' : covers ? 'Yes, with its investments' : invested ? 'Not in full' : 'Not from cash alone',
+    detail: `On ${when} it held ${has}, against ${cash(owed.value, owed.currency)} of debt.${
+      cashCovers || invested ? '' : ' It may also hold investments it could sell quickly. We have no figure for those.'
+    }`,
   };
 }
 
@@ -180,7 +188,7 @@ export function headline(chart: 'sales' | 'profit' | 'building' | 'cash', years:
   }
   const [came, spent] = [final.figures.operating_cash_flow!.value, final.figures.capital_expenditure!.value];
   const when = yearPhrase(final.periodEnd);
-  if (came < 0) return `In ${when} the business used up cash, and building work cost more on top`;
+  if (came < 0) return `In ${when} the business and its building work both used up cash`;
   return came >= spent
     ? `In ${when} the business paid for its own building work`
     : `In ${when} building work cost more than the business brought in`;
@@ -273,8 +281,10 @@ export const GLOSSARY: readonly [string, string][] = [
   ['Profit or loss (net income)', 'What is left of sales after every cost. Below zero is a loss.'],
   ['Cash from the business (operating cash flow)', 'Cash that day-to-day business actually brought in or used up. Unlike profit, it leaves out costs that exist only on paper.'],
   ['Building work (capital expenditure)', 'Money spent on mines, plants and machines meant to last for years.'],
+  ['Short-term investments', 'Spare money parked in things like government bonds, which it can turn back into cash quickly.'],
   ['Debt', 'Money it borrowed and has to pay back.'],
   ["Shareholders' part (equity)", 'What would be left for the owners if everything it owns paid off everything it owes, at the values in its books.'],
+  ['Preferred shares', 'A special kind of share that gets paid before ordinary ones. Some companies list them apart from both debt and equity.'],
   ['Rare earths', 'A group of metals needed for the strong magnets in electric cars, wind turbines, phones and weapons.'],
   ['NdPr', 'Neodymium and praseodymium, the two rare earths that matter most for magnets.'],
   ['10-K, 10-Q and 20-F', 'Official reports to the US stock market regulator: yearly, quarterly, and yearly for foreign companies.'],

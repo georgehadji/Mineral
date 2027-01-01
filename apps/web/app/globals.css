@@ -551,13 +551,10 @@ details > summary {
 }
 .gap {
   color: var(--dim);
-  font-size: 11px;
 }
 /* Two bars side by side leave no room for both figures: the hover has them. */
 .slot + .slot .value,
-.slot:has(+ .slot) .value,
-.slot + .slot .gap,
-.slot:has(+ .slot) .gap {
+.slot:has(+ .slot) .value {
   display: none;
 }
 .year {

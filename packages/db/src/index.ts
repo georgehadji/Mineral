@@ -8,7 +8,7 @@ export {
 export {
   ingestDocument,
   ingestXbrlFacts,
-  ensureEdgarSource,
+  ensureSource,
   type IngestDocumentInput,
   type IngestDocumentResult,
   type IngestXbrlFactsInput,

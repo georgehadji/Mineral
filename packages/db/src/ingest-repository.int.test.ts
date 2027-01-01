@@ -8,8 +8,8 @@ import { randomUUID } from 'node:crypto';
 import { createPool, type Pool } from './client.ts';
 import { visibleAsOf } from './visible.ts';
 import { resolveCompany } from './identity-repository.ts';
-import { ingestDocument, ingestXbrlFacts } from './ingest-repository.ts';
-import type { XbrlFactCandidate } from '@mineral/ingest';
+import { COMPANY_REPORTS, ingestDocument, ingestXbrlFacts } from './ingest-repository.ts';
+import { sha256, type XbrlFactCandidate } from '@mineral/ingest';
 
 const url = process.env.DATABASE_URL;
 /** Far-future periods so test facts can never collide with ingested ones. */
@@ -134,6 +134,35 @@ describe.skipIf(!url)('EDGAR ingestion', () => {
     expect(rerendered.created).toBe(false);
     expect(rerendered.documentVersionId).toBe(standing.documentVersionId);
     expect(rerendered.chunkCount).toBe(standing.chunkCount);
+  });
+
+  it('stores a report a company published itself, from its bytes and with no address', async () => {
+    const bytes = new TextEncoder().encode(`%PDF ${run}`);
+    const store = () =>
+      ingestDocument(pool, {
+        source: COMPANY_REPORTS,
+        externalId: `sha256:${run}`,
+        documentType: 'annual-report',
+        title: `report test ${run}`,
+        publisher: 'MP Materials Corp.',
+        publishedAt: '2100-02-20',
+        content: bytes,
+        mimeType: 'application/pdf',
+        text: 'Revenue 556,512 463,290',
+        extractorVersion: 'pdf-test',
+        subjectEntityId: companyId,
+      });
+    const stored = await store();
+    documentIds.push(stored.documentId);
+    expect(stored).toMatchObject({ created: true, contentHash: sha256(bytes), chunkCount: 1 });
+    expect((await store()).created).toBe(false);
+
+    const { chunks } = await visibleAsOf(pool, companyId, '2100-03-01');
+    expect(chunks.find((chunk) => chunk.documentVersionId === stored.documentVersionId)).toMatchObject({
+      sourceTier: 1,
+      publishedAt: '2100-02-20',
+      text: 'Revenue 556,512 463,290',
+    });
   });
 
   it('follows a document back to an earlier state', async () => {

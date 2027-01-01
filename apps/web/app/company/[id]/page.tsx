@@ -205,7 +205,7 @@ export default async function CompanyPage({
               ? 'The charts below come straight from its official filings. Nobody has weighed up the good and the bad so far.'
               : evidence.documents > 0
                 ? 'Its filings are on record, but they gave us no yearly figures to draw.'
-                : 'We have no filings for this company, so there are no figures to show. Mineral reads US filings only for now.'}
+                : 'We have no filings for this company, so there are no figures to show. A company that does not report in the US needs its reports added as PDFs.'}
           </p>
         </div>
       )}

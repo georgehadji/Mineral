@@ -103,4 +103,12 @@ describe('figures as a filing sets them out', () => {
     expect(holds('Revenue was $14.5 billion.', table)).toBe(false);
     expect(holds('Revenue was $14.5 million.', table.replace('(In thousands) ', ''))).toBe(false);
   });
+
+  it('reads the headings an Australian report puts over its columns', () => {
+    const row = 'Revenue 556,512 463,290';
+    expect(holds('Revenue was A$556.5 million.', `2026 2025 $\u2019000 $\u2019000 ${row}`)).toBe(true);
+    expect(holds('Revenue was A$556.5 billion.', `2026 2025 $'000 $'000 ${row}`)).toBe(false);
+    expect(holds('Revenue was A$556.5 million.', 'A$ million 2026 2025 Revenue 556.5 463.3')).toBe(true);
+    expect(holds('Revenue was A$556.5 million.', '$m $m Revenue 556.5 463.3')).toBe(true);
+  });
 });

@@ -25,11 +25,13 @@ function Card({ company }: { company: CompanyListItem }) {
         </>
       ) : has ? (
         <span>
-          {count(company.promotedFacts, 'reported figure')} from {count(company.documents, 'filing')}
+          {company.promotedFacts > 0
+            ? `${count(company.promotedFacts, 'reported figure')} from ${count(company.documents, 'filing')}`
+            : `${count(company.documents, 'report')} loaded, no figures yet`}
         </span>
       ) : (
         <span className="sub">
-          {company.hasCik ? 'Nothing loaded yet' : 'Does not report to the US regulator'}
+          {company.hasCik ? 'Nothing loaded yet' : 'Needs its reports added as PDFs'}
         </span>
       )}
     </Link>
@@ -41,10 +43,10 @@ export default async function Home() {
   const groups: [string, string, CompanyListItem[]][] = [
     ['Researched', 'We read the filings, weighed the good and the bad, and reached a view.', []],
     ['Figures only', 'You can see their sales, profit and debt. Nobody has weighed them up yet.', []],
-    ['Little to show yet', 'Mineral reads US filings only for now, and has none for these companies.', []],
+    ['Little to show yet', 'No figures for these yet. Companies that do not report in the US need their reports added as PDFs.', []],
   ];
   for (const company of companies) {
-    const at = company.verdict ? 0 : company.documents + company.promotedFacts > 0 ? 1 : 2;
+    const at = company.verdict ? 0 : company.promotedFacts > 0 ? 1 : 2;
     groups[at]![2].push(company);
   }
 

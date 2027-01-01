@@ -105,6 +105,21 @@ SEC_USER_AGENT=Your Name your.address@example.com
 pnpm ingest "MP" --forms 10-K,10-Q,20-F --limit 2 --since 2019-01-01
 ```
 
+A company that files nothing with the SEC (Lynas, Iluka, Arafura) is read from
+its own reports. Save the PDF yourself, then:
+
+```bash
+pnpm ingest:pdf "Lynas" "C:\Reports\lynas-2026.pdf" --type annual-report --published 2026-08-26
+```
+
+Types: `annual-report`, `half-year-report`, `quarterly-report` (tier 1),
+`presentation` and `other` (tier 2). `--published` is the day it came out, which
+decides the runs that may see it. `--title` and `--url` are optional. The ASX
+does not allow automated downloads from its site, so nothing here fetches them.
+A PDF gives passages to research and cite, not figures: those come only from
+XBRL, so such a company has no charts, ratios or valuation yet. Scanned pages
+hold no text and are reported.
+
 Filings are stored as immutable document versions addressed by the SHA-256 of
 the bytes as fetched. Re-running the same ingest writes nothing: a filing that
 reads the same as its latest version keeps it, however the bytes were

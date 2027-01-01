@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { dropFurniture, pageLines, pdfToText, type Glyphs } from './pdf.ts';
+
+/** Helvetica is about half as wide as it is high. */
+const at = (x: number, y: number, text: string, size = 10): Glyphs => ({
+  text, x, y, size, width: text.length * size * 0.5,
+});
+
+describe('pageLines', () => {
+  it('keeps a table row on one line with its label', () => {
+    expect(
+      pageLines([
+        at(400, 100, '2026'), at(480, 100, '2025'),
+        at(50, 114, 'Revenue'), at(390, 114, '556,512'), at(470, 114, '463,290'),
+        at(50, 128, 'Loss for the year'), at(385, 128, '(12,040)'), at(480, 128, '8,114'),
+      ]),
+    ).toEqual(['2026 2025', 'Revenue 556,512 463,290', 'Loss for the year (12,040) 8,114']);
+  });
+
+  it('does not run a footnote mark into the figure it follows', () => {
+    expect(pageLines([at(50, 100, 'Cash 166,500'), at(110.5, 97, '1', 5)])).toEqual(['Cash 166,500 1']);
+  });
+
+  it('joins a word split over two runs, and keeps two words apart', () => {
+    expect(pageLines([at(50, 100, 'Rev'), at(65.2, 100, 'enue'), at(88, 100, 'rose')])).toEqual(['Revenue rose']);
+  });
+
+  it('reads two columns of prose one after the other, under the heading over both', () => {
+    const left = ['The plant processed more ore than in', 'any year since it opened, and output', 'of carbonate rose in every quarter.'];
+    const right = ['Demand for magnets kept growing while', 'prices stayed weak, so the board chose', 'to hold inventory under long-'];
+    const lines = pageLines([
+      at(50, 60, 'Review of operations across the whole of the group this year, and the outlook for the next', 14),
+      ...left.map((text, i) => at(50, 100 + 12 * i, text)),
+      // Columns rarely share a baseline exactly.
+      ...right.map((text, i) => at(310, 103 + 12 * i, text)),
+      at(310, 139, 'term agreements with its customers.'),
+    ]);
+    expect(lines.slice(1)).toEqual([
+      left.join(' '),
+      'Demand for magnets kept growing while prices stayed weak, so the board chose to hold inventory under long-term agreements with its customers.',
+    ]);
+  });
+});
+
+describe('dropFurniture', () => {
+  it('drops running headers and page numbers, and keeps figures at a page edge', () => {
+    const page = (n: number, last: string) => ['Annual Report 2026', `Body ${'abcd'[n]}`, 'More body', 'And more', last, String(n + 11)];
+    const pages = [page(0, 'Total $ 5,000'), page(1, 'Total $ 6,000'), page(2, 'Total $ 7,000'), ['Annual Report 2026', 'Mines owned', '45']];
+    expect(dropFurniture(pages)).toEqual([
+      ['Body a', 'More body', 'And more', 'Total $ 5,000'],
+      ['Body b', 'More body', 'And more', 'Total $ 6,000'],
+      ['Body c', 'More body', 'And more', 'Total $ 7,000'],
+      ['Mines owned', '45'],
+    ]);
+  });
+});
+
+/** The least that is a PDF. The reader rebuilds the missing cross-reference table. */
+function pdf(...contents: string[]): Uint8Array {
+  const kids = contents.map((_, i) => `${10 + 2 * i} 0 R`).join(' ');
+  return new TextEncoder().encode(
+    '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n' +
+      `2 0 obj<</Type/Pages/Count ${contents.length}/Kids[${kids}]/MediaBox[0 0 595 842]>>endobj\n` +
+      '3 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n' +
+      contents
+        .map(
+          (content, i) =>
+            `${10 + 2 * i} 0 obj<</Type/Page/Parent 2 0 R/Resources<</Font<</F 3 0 R>>>>/Contents ${11 + 2 * i} 0 R>>endobj\n` +
+            `${11 + 2 * i} 0 obj<</Length ${content.length}>>stream\n${content}\nendstream endobj\n`,
+        )
+        .join('') +
+      'trailer<</Root 1 0 R>>\n%%EOF',
+  );
+}
+
+describe('pdfToText', () => {
+  it('reads the text top to bottom and counts the pages without any', async () => {
+    const show = (x: number, y: number, text: string) => `BT /F 10 Tf ${x} ${y} Td (${text}) Tj ET`;
+    const bytes = pdf([show(400, 700, '556,512'), show(50, 700, 'Revenue'), show(50, 760, 'Income')].join('\n'), '');
+    expect(await pdfToText(bytes)).toEqual({ text: 'Income\nRevenue 556,512', pages: 2, emptyPages: 1 });
+    // The caller still holds its bytes: they are hashed after this.
+    expect(bytes.length).toBeGreaterThan(0);
+  });
+
+  it('refuses what is not a PDF', async () => {
+    await expect(pdfToText(new TextEncoder().encode('<html>not here</html>'))).rejects.toThrow();
+  });
+});

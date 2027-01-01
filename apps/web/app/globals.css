@@ -1,32 +1,33 @@
-/* The colours come from the two metals a magnet needs most. Neodymium's salts are
+/* Each colour is given twice, for the light and the dark theme.
+   The colours come from the two metals a magnet needs most. Neodymium's salts are
    lilac: that is the page and the line. Praseodymium's are leek green: that is the ink. */
 :root {
-  --bg: #e9e4f1;
-  --panel: #f7f5fa;
-  --line: #c8bfd9;
+  --bg: light-dark(#e9e4f1, #211b2e);
+  --panel: light-dark(#f7f5fa, #2c243d);
+  --line: light-dark(#c8bfd9, #443a5a);
   /* The outline of anything you can press or type in: at least 3:1. */
-  --edge: #7b6f92;
-  --text: #14281f;
-  --dim: #46574f;
-  --link: #55398f;
-  --on-link: #ffffff;
-  --good: #2f6413;
-  --warn: #7d4700;
-  --bad: #a32a24;
-  --hover: #ddd5ea;
-  --cited: #f6e7a8;
-  --axis: #a99dbf;
-  --nd: #8a70bb;
-  --nd-pale: #cfc4e2;
-  --pr: #55802a;
-  --steel: #6f7a78;
+  --edge: light-dark(#7b6f92, #8f83a8);
+  --text: light-dark(#14281f, #ebe6f2);
+  --dim: light-dark(#46574f, #b6adc6);
+  --link: light-dark(#55398f, #c9b5f0);
+  --on-link: light-dark(#ffffff, #211b2e);
+  --good: light-dark(#2f6413, #a3cc70);
+  --warn: light-dark(#7d4700, #e3ae62);
+  --bad: light-dark(#a32a24, #f29a90);
+  --hover: light-dark(#ddd5ea, #352c49);
+  --cited: light-dark(#f6e7a8, #4b4215);
+  --axis: light-dark(#a99dbf, #6a5f80);
+  --nd: light-dark(#8a70bb, #a78cd9);
+  --nd-pale: light-dark(#cfc4e2, #453963);
+  --pr: light-dark(#55802a, #9dc160);
+  --steel: light-dark(#6f7a78, #94a09d);
   /* Chart marks, checked for contrast and colour blindness against --bg, in both themes. */
-  --violet: #7a5bc0;
-  --ochre: #b5650a;
-  --teal: #008a6c;
-  --brick: #a8452f;
-  --loss: #c0392f;
-  --leaf: #3f7d1f;
+  --violet: light-dark(#7a5bc0, #9a7bdc);
+  --ochre: light-dark(#b5650a, #c9801a);
+  --teal: light-dark(#008a6c, #0ca383);
+  --brick: light-dark(#a8452f, #d4614a);
+  --loss: light-dark(#c0392f, #e0604f);
+  --leaf: light-dark(#3f7d1f, #6fae4a);
 
   --slab: var(--font-slab), ui-serif, Georgia, serif;
   --sans: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
@@ -48,33 +49,12 @@
   color-scheme: light dark;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #211b2e;
-    --panel: #2c243d;
-    --line: #443a5a;
-    --edge: #8f83a8;
-    --text: #ebe6f2;
-    --dim: #b6adc6;
-    --link: #c9b5f0;
-    --on-link: #211b2e;
-    --good: #a3cc70;
-    --warn: #e3ae62;
-    --bad: #f29a90;
-    --hover: #352c49;
-    --cited: #4b4215;
-    --axis: #6a5f80;
-    --nd: #a78cd9;
-    --nd-pale: #453963;
-    --pr: #9dc160;
-    --steel: #94a09d;
-    --violet: #9a7bdc;
-    --ochre: #c9801a;
-    --teal: #0ca383;
-    --brick: #d4614a;
-    --loss: #e0604f;
-    --leaf: #6fae4a;
-  }
+/* A press on the button in the header. Without one, the system decides. */
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }
 
 @media (pointer: coarse) {
@@ -260,6 +240,38 @@ header.top .who {
   color: var(--dim);
   font-size: var(--small);
   overflow-wrap: anywhere;
+}
+
+header.top .theme {
+  display: inline-grid;
+  place-items: center;
+  width: max(var(--press), 2.25rem);
+  height: max(var(--press), 2.25rem);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+}
+header.top .theme:hover {
+  color: var(--text);
+}
+.theme > span {
+  display: grid;
+}
+.theme .to-light,
+:root[data-theme='dark'] .theme .to-dark {
+  display: none;
+}
+:root[data-theme='dark'] .theme .to-light {
+  display: grid;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .theme .to-dark {
+    display: none;
+  }
+  :root:not([data-theme]) .theme .to-light {
+    display: grid;
+  }
 }
 
 main {
@@ -1324,8 +1336,22 @@ label {
   header.top .spacer {
     display: none;
   }
+  header.top .theme {
+    margin-left: auto;
+  }
 }
 @media (max-width: 560px) {
+  /* The name and the button share the first line; the links go under it. */
+  header.top > * {
+    order: 1;
+  }
+  header.top .brand {
+    order: 0;
+    flex: 1 0 calc(100% - 80px);
+  }
+  header.top .theme {
+    order: 0;
+  }
   .company {
     grid-template-columns: minmax(0, 1fr);
     padding: 22px 0;

@@ -125,6 +125,26 @@ export interface ValuationInputView {
   assumptionVersionId: UUID | null;
 }
 
+/** A valuation against the market. Each figure is null when the engine gave none. */
+export interface ValueCheckView {
+  /** How much of the estimate lies beyond the years it projects. */
+  laterYearsShare: number | null;
+  /** Null until a person has typed a price in. */
+  market: {
+    price: number;
+    priceDate: string;
+    source: string;
+    /** What the whole business costs at that price, debt included. */
+    wholeBusiness: number | null;
+    /** That price as a multiple of each estimate. */
+    toLow: number | null;
+    toMiddle: number | null;
+    toHigh: number | null;
+    marginOfSafety: number | null;
+    impliedGrowth: number | null;
+  } | null;
+}
+
 export interface ValuationView {
   calculationRunId: UUID;
   method: string;
@@ -135,6 +155,7 @@ export interface ValuationView {
   scenarioName: string | null;
   outputs: ValuationOutputView[];
   inputs: ValuationInputView[];
+  check: ValueCheckView | null;
 }
 
 export interface EvidenceCounts {
@@ -659,6 +680,7 @@ async function loadValuation(pool: Pool, calculationRunId: UUID | null): Promise
   );
 
   return {
+    check: await loadValueCheck(pool, run.id),
     calculationRunId: run.id,
     method: run.method,
     engine: run.engine,
@@ -705,6 +727,41 @@ async function loadValuation(pool: Pool, calculationRunId: UUID | null): Promise
             assumptionVersionId: row.assumption_version_id,
           },
     ),
+  };
+}
+
+async function loadValueCheck(pool: Pool, calculationRunId: UUID): Promise<ValueCheckView | null> {
+  const { rows } = await pool.query<{
+    inputs: { price_per_share?: number; price_date?: string; price_source?: string };
+    outputs: { code: string; value: number }[];
+  }>(
+    `select vc.input_snapshot->'inputs' as inputs, vc.output->'outputs' as outputs
+       from valuation.calculation_runs cr
+       join valuation.calculation_runs vc on vc.scenario_id = cr.scenario_id and vc.method = 'value_check'
+      where cr.id = $1
+      order by vc.calculated_at desc limit 1`,
+    [calculationRunId],
+  );
+  const check = rows[0];
+  if (!check) return null;
+  const found = (code: string) => check.outputs.find((output) => output.code === code)?.value ?? null;
+  const { price_per_share: price, price_date: priceDate, price_source: source } = check.inputs;
+  return {
+    laterYearsShare: found('later_years_share'),
+    market:
+      price !== undefined && priceDate && source
+        ? {
+            price,
+            priceDate,
+            source,
+            wholeBusiness: found('market_enterprise_value'),
+            toLow: found('price_to_value_low'),
+            toMiddle: found('price_to_value_middle'),
+            toHigh: found('price_to_value_high'),
+            marginOfSafety: found('margin_of_safety'),
+            impliedGrowth: found('implied_growth_rate'),
+          }
+        : null,
   };
 }
 

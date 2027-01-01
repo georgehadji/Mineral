@@ -15,7 +15,9 @@ import {
   FINDING_QUESTIONS,
   fourQuestions,
   headline,
+  livesOnOutsideMoney,
   outputWords,
+  priceAgainstValue,
   siteStatusWords,
   stageWords,
   TRUST,
@@ -139,6 +141,10 @@ export default async function CompanyPage({
   const name = company.commonName ?? company.legalName;
   const country = countryName(company.countryCode);
   const ranged = valuation?.outputs.some((output) => output.scenarios > 1) ?? false;
+  const market = valuation?.check?.market ?? null;
+  const against = market && priceAgainstValue(market);
+  const assumedGrowth = assumptions.find(({ code, inScenario }) => code === 'growth_rate' && inScenario)?.value ?? null;
+  const shortYear = livesOnOutsideMoney(years);
   const reasons = GROUPS.map(([type, label, hint]) => ({
     label,
     hint,
@@ -400,7 +406,7 @@ export default async function CompanyPage({
             <p className="lead">
               An estimate, made by adding up the cash the company might bring in over the coming years.
               It depends heavily on the guesses listed under &ldquo;Details for experts&rdquo;. It is not
-              today&rsquo;s share price, which Mineral does not track.
+              what its shares cost today.
             </p>
             <div className="worth">
               {valuation.outputs.map((output) => {
@@ -426,8 +432,57 @@ export default async function CompanyPage({
                 the less the middle figure means.
               </p>
             )}
+            {valuation.check?.laterYearsShare != null && (
+              <p className="sub">
+                {pct(valuation.check.laterYearsShare)} of the middle figure comes from the years after the
+                ones it projects one by one. That part is the hardest to know.
+              </p>
+            )}
+            <h3 className="apart">Is the price below the value?</h3>
+            {market ? (
+              <>
+                <div className="worth">
+                  <div>
+                    <p>What the whole business costs at its share price</p>
+                    <p className="answer">
+                      {market.wholeBusiness === null ? '--' : cash(market.wholeBusiness, valuation.currency)}
+                    </p>
+                    <p className="sub">
+                      All its shares at {exact(market.price)} {valuation.currency} each, plus its debt, less its
+                      cash. Price of {dateLabel(market.priceDate)}, from{' '}
+                      <a href={market.source} rel="noreferrer">{new URL(market.source).hostname}</a>.
+                    </p>
+                  </div>
+                  {against && (
+                    <div>
+                      <p>Where that leaves a buyer</p>
+                      <p className={`answer ${against.tone}`}>{against.answer}</p>
+                      <p className="sub">{against.detail}</p>
+                    </div>
+                  )}
+                  {market.impliedGrowth !== null && (
+                    <div>
+                      <p>What the price takes for granted</p>
+                      <p className="answer">{pct(market.impliedGrowth)} a year</p>
+                      <p className="sub">
+                        How fast its spare cash would have to grow, in the years projected one by one, to
+                        be worth this price.
+                        {assumedGrowth !== null && ` The research assumed ${pct(assumedGrowth)}.`}
+                      </p>
+                    </div>
+                  )}
+                </div>
+                <p className="sub">
+                  The price only shows what people pay. It does not say what will happen next, so Mineral
+                  draws no price chart and makes no price forecast.
+                </p>
+              </>
+            ) : (
+              <p className="lead">No share price has been entered for this company, so there is nothing to compare yet.</p>
+            )}
           </>
         ) : (
+          <>
           <p className="lead">
             {thesis
               ? 'There is no estimate: this research came without one. '
@@ -435,6 +490,14 @@ export default async function CompanyPage({
             It gives one only when a company had a year in which the business brought in more cash than it
             spent on building. Without such a year, any number would be a guess dressed up as a fact.
           </p>
+          {shortYear && (
+            <p className="lead">
+              In {shortYear} it spent more on building than the business brought in. Buying its shares is a
+              bet on what it may become, which the investor Benjamin Graham called speculation rather than
+              investment. That does not make it a bad company.
+            </p>
+          )}
+          </>
         )}
       </section>
 

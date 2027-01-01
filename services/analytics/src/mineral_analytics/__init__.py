@@ -6,9 +6,10 @@ persisted with ``ENGINE_VERSION`` so a stored number can always be recomputed
 of methods does: 0.3.0 added the concentration indices of report J.11, and
 0.4.0 reports DCF equity value only across a net debt bridge. 0.5.0 reports the
 ratios that mean something and names the ones that do not, counts minority
-interest in enterprise value, and bounds what it will compute.
+interest in enterprise value, and bounds what it will compute. 0.6.0 adds
+``value_check``, which sets a valuation against what the market pays.
 """
 
-ENGINE_VERSION = "0.5.0"
+ENGINE_VERSION = "0.6.0"
 
 __all__ = ["ENGINE_VERSION"]

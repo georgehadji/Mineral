@@ -71,6 +71,7 @@ export {
   type StageOutcome,
 } from './pipeline.ts';
 export { LeaseLostError, type FailureReason } from './lease.ts';
+export { checkValue, ValueCheckError, type MarketEntry } from './value-check.ts';
 export { CalcError, httpCalc, type CalcFn } from './calc-client.ts';
 export {
   decide,
@@ -145,6 +146,7 @@ export {
   type ValuationInputView,
   type ValuationOutputView,
   type ValuationView,
+  type ValueCheckView,
   type WhatChanged,
 } from './read-repository.ts';
 export {

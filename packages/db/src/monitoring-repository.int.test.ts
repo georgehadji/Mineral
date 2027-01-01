@@ -17,6 +17,7 @@ import { createPool, inTransaction, type Pool } from './client.ts';
 import { runResearch } from './research-repository.ts';
 import { resolveCompany } from './identity-repository.ts';
 import type { CalcFn } from './calc-client.ts';
+import { valueCheckReply } from './test-calc.ts';
 import { decide } from './decision-repository.ts';
 import { ensureFactDefinitions, upsertFact } from './facts.ts';
 import { driftReport, ensureAlertRules, monitor } from './monitoring-repository.ts';
@@ -211,7 +212,7 @@ describe.skipIf(!url)('monitoring', () => {
     });
   };
 
-  const calc: CalcFn = async (method, inputs, currency) => ({
+  const calc: CalcFn = async (method, inputs, currency) => method === 'value_check' ? valueCheckReply(inputs, currency) : ({
     method,
     engine: 'dcf',
     engine_version: '1.0.0',

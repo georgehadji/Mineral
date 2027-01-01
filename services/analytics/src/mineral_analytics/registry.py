@@ -283,6 +283,94 @@ def _fcf_yield(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, Any]]
     ], {}
 
 
+#: The four figures that turn a share price into a price for the whole business.
+_MARKET = ("price_per_share", "shares_outstanding", "total_debt", "cash_and_equivalents")
+
+
+def _value_check(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, Any], list[tuple[str, str]]]:
+    """A stored valuation, and what the market pays for the same business.
+
+    Two questions about one valuation. How much of it lies beyond the years it
+    projects, which needs no price; and, given one, how the price compares with
+    each case and what growth it takes for granted. Both sides are the whole
+    business before debt, so debt is never counted on one side alone.
+    """
+    flow = _num(values, "base_cash_flow")
+    if flow <= 0:
+        raise CalculationError("a value check needs a positive base cash flow")
+    growth_rates = _rates(values, "growth_rates")
+    discount_rate, terminal_growth = _num(values, "discount_rate"), _num(values, "terminal_growth")
+    valued = dcf(project_cash_flows(flow, growth_rates), discount_rate, terminal_growth)
+    sources = ("base_cash_flow", "growth_rates", "discount_rate", "terminal_growth")
+    outputs = [
+        Output(
+            "later_years_share",
+            "Share of the value beyond the projected years",
+            valued.pv_terminal / valued.enterprise_value,
+            "ratio",
+            sources,
+        )
+    ]
+    given = [key for key in _MARKET if key in values]
+    if not given:
+        return outputs, {}, []
+    if len(given) < len(_MARKET):
+        raise CalculationError(f"a market value also needs {', '.join(k for k in _MARKET if k not in values)}")
+
+    price, shares, debt, cash = (_num(values, key) for key in _MARKET)
+    if price <= 0 or shares <= 0:
+        raise CalculationError("price per share and shares outstanding must be positive")
+    minority = _num(values, "minority_interest") if "minority_interest" in values else 0.0
+    market_cap = price * shares
+    paid = ratios.enterprise_value(market_cap, debt, cash, minority)
+    bridge = _MARKET + (("minority_interest",) if "minority_interest" in values else ())
+    outputs += [
+        Output("market_cap", "Market value of all shares", market_cap, CURRENCY, _MARKET[:2]),
+        Output("market_enterprise_value", "Market value of the whole business", paid, CURRENCY, bridge),
+    ]
+    if paid <= 0:
+        return outputs, {}, [("price_to_value", "the market value is no more than the spare cash")]
+
+    estimates = [("middle", valued.enterprise_value, sources)]
+    estimates += [(c, _num(values, f"value_{c}"), (f"value_{c}",)) for c in ("low", "high") if f"value_{c}" in values]
+    for case, estimate, inputs in estimates:
+        if estimate <= 0:
+            raise CalculationError(f"the {case} estimate must be positive")
+        outputs.append(
+            Output(
+                f"price_to_value_{case}",
+                f"Price against the {case} estimate",
+                paid / estimate,
+                "x",
+                bridge + inputs,
+            )
+        )
+        if case == "low":
+            outputs.append(
+                Output(
+                    "margin_of_safety",
+                    "Margin of safety against the low estimate",
+                    1 - paid / estimate,
+                    "ratio",
+                    bridge + inputs,
+                )
+            )
+    try:
+        growth = reverse_dcf(paid, flow, len(growth_rates), discount_rate, terminal_growth)
+    except CalculationError as error:
+        return outputs, {}, [("implied_growth_rate", str(error))]
+    outputs.append(
+        Output(
+            "implied_growth_rate",
+            "Implied annual growth rate",
+            growth,
+            "ratio",
+            bridge + sources,
+        )
+    )
+    return outputs, {}, []
+
+
 _RATIO_INPUTS = tuple(
     dict.fromkeys(key for _, _, _, inputs, _ in _RATIO_OUTPUTS for key in inputs)
 ) + ("minority_interest",)
@@ -310,6 +398,13 @@ METHODS: dict[str, Method] = {
     "ev_ebitda": Method("multiples", ("enterprise_value", "ebitda"), (), _ev_ebitda),
     "ev_sales": Method("multiples", ("enterprise_value", "revenue"), (), _ev_sales),
     "fcf_yield": Method("ratios", ("operating_cash_flow", "capital_expenditure", "market_cap"), (), _fcf_yield),
+    "value_check": Method(
+        "dcf",
+        ("base_cash_flow", "growth_rates", "discount_rate", "terminal_growth"),
+        # The date and the source are labels: they say where the price came from.
+        _MARKET + ("minority_interest", "value_low", "value_high", "price_date", "price_source"),
+        _value_check,
+    ),
     "concentration": Method("concentration", ("quantities",), ("labels", "top_n"), _concentration),
 }
 

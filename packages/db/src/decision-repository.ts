@@ -16,6 +16,7 @@ import { callModel } from './model-repository.ts';
 import { analyticsUrl, httpCalc, type CalcFn } from './calc-client.ts';
 import { recordCalculation } from './calc-repository.ts';
 import { ensureValuationRange, type ValuationCase } from './valuation-range.ts';
+import { checkValue } from './value-check.ts';
 import { ensureModuleDefinitions, registerPrompt, type Step } from './research-repository.ts';
 
 /**
@@ -698,9 +699,9 @@ export async function decide(pool: Pool, input: DecideInput): Promise<DecideResu
   );
   if (existing.rows[0] && !input.again) {
     const thesis = existing.rows[0];
-    // A valuation from before ranges existed gets one; it asks no model anything.
+    // A valuation from before ranges or price checks existed gets both; it asks no model anything.
     if (thesis.calculation_run_id) {
-      await ensureValuationRange(pool, { calculationRunId: thesis.calculation_run_id, calc });
+      await checkValue(pool, { calculationRunId: thesis.calculation_run_id, calc });
     }
     const counts = await pool.query<{ nodes: string; edges: string }>(
       `select (select count(*) from research.thesis_nodes where thesis_version_id = $1)::text as nodes,
@@ -760,6 +761,8 @@ export async function decide(pool: Pool, input: DecideInput): Promise<DecideResu
   const cases = calculationRunId
     ? await step('valuation-range', () => ensureValuationRange(pool, { calculationRunId, calc }))
     : [];
+  // For the page alone. The thesis is written from the filings, not the price.
+  if (calculationRunId) await step('value-check', () => checkValue(pool, { calculationRunId, calc, cases }));
 
   const findings = await loadFindings(pool, input.runId);
   // Report I.23 again, one layer up: a thesis written over nothing evidenced is

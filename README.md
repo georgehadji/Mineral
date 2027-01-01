@@ -159,7 +159,7 @@ curl -s localhost:8000/calc/dcf -H 'content-type: application/json' -d '{"inputs
 ```
 
 Methods: `ratios`, `dcf`, `reverse_dcf`, `pe`, `ev_ebitda`, `ev_sales`,
-`fcf_yield`. `GET /methods` reports what each one accepts. An input the method
+`fcf_yield`, `value_check`, `concentration`. `GET /methods` reports what each one accepts. An input the method
 does not take is refused rather than ignored, and a multiple on a negative
 denominator is refused rather than returned, because it would rank the deepest
 loss maker as the cheapest stock. `ratios` returns every ratio that means
@@ -323,6 +323,27 @@ answers and costs nothing.
 This repeats work the module runtime already does at write time, on purpose. A
 check that only runs on the way in cannot catch a row that arrived another way,
 and cannot be re-run in a year against a claim whose source has since changed.
+
+## Price against value
+
+```bash
+pnpm price "Lynas" --currency AUD --price 16.11 --date 2026-12-24 \
+  --shares 1.01B --debt 338.34M --cash 1.21B --source https://...
+```
+
+Sets the latest valuation against what the market pays for the same business:
+its shares at that price, plus debt, less cash (`--minority` adds the part of
+subsidiaries others own). The `value_check` method compares that with the low,
+middle and high case, and works out the margin of safety and the yearly growth
+the price takes for granted. Everything is typed, because the exchanges' terms
+do not allow fetching, and is on the statistics page of any quote site. The
+figures stay in the calculation's input snapshot with their date and source.
+They are not facts and no research run sees them. A new valuation is checked
+against the price typed last. Needs `pnpm analytics`; calls no model.
+
+Without a price, `value_check` still records how much of the estimate lies
+beyond the years it projects. `pnpm decide "<company>"` adds that to a
+valuation from before the method existed.
 
 ## Decisions
 

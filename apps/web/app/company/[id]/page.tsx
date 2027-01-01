@@ -24,6 +24,8 @@ import {
   yearPhrase,
 } from '../../../lib/plain';
 import { ChartCard, Meter, Parts, Range, Rows, YearColumns, type Series } from '../../charts';
+import { picturesOf } from '../../../lib/pictures';
+import { Credits, LogoPlate, Photo } from '../../pictures';
 import { SubmitButton } from '../../controls';
 import { Confirm, Crumbs, Glossary, Refusal, Status, Table, Verdict } from '../../ui';
 
@@ -181,7 +183,10 @@ export default async function CompanyPage({
   return (
     <>
       <Crumbs here={name} />
-      <h1>{name}</h1>
+      <div className="name">
+        <LogoPlate company={name} />
+        <h1>{name}</h1>
+      </div>
       <p className="sub">
         {[
           country,
@@ -280,9 +285,11 @@ export default async function CompanyPage({
         </p>
         <ol className="chain">
           {stages.map((stage) => {
+            const [photo] = picturesOf([stage.code]);
             const sites = facilities.filter((site) => site.stageCode === stage.code);
             return (
               <li key={stage.code} className={sites.length > 0 ? 'here' : ''}>
+                {photo && <Photo picture={photo} sizes="(max-width: 720px) 50vw, 200px" />}
                 <h3>{stage.name}</h3>
                 <span className="sub">{stageWords(stage.code)}</span>
                 {sites.map((site) => (
@@ -297,6 +304,11 @@ export default async function CompanyPage({
             );
           })}
         </ol>
+        <p className="sub">
+          The metal shown is europium, and the alloy is a mix of rare earths without the iron and boron
+          of magnet alloy.
+        </p>
+        <Credits pictures={picturesOf(stages.map(({ code }) => code))} />
         <p className="sub">
           <Link href="/supply-chain/ndpr_oxide">See every company along this chain</Link>
         </p>

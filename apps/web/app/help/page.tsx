@@ -29,7 +29,7 @@ export default function HelpPage() {
         against. Other steps then check those statements against the filings. It can still be wrong. The
         figures in the charts are not written by the AI. They are read from what each company filed.
       </p>
-      <p>Nothing here is investment advice.</p>
+      <p>Nothing here is investment advice. Logos belong to their companies and only show who a page is about.</p>
 
       <h2>What the labels mean</h2>
       <ul className="labels">

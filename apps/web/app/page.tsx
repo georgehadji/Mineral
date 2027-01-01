@@ -1,71 +1,80 @@
 import Link from 'next/link';
-import { companyList } from '@mineral/db';
+import { companyList, type CompanyListItem } from '@mineral/db';
 import { pool } from '../lib/pool';
-import { pct, stamp } from '../lib/format';
-import { Verdict } from './ui';
+import { day } from '../lib/format';
+import { countryName, dateLabel, verdictWords } from '../lib/plain';
+import { Meter } from './charts';
+
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
+function Card({ company }: { company: CompanyListItem }) {
+  const has = company.documents + company.promotedFacts > 0;
+  return (
+    <Link href={`/company/${company.companyId}`} className="panel card">
+      <strong>{company.commonName ?? company.legalName}</strong>
+      <span className="sub">
+        {[countryName(company.countryCode), company.listings.map((l) => l.ticker).join(', ')]
+          .filter(Boolean)
+          .join(' · ')}
+      </span>
+      {company.verdict ? (
+        <>
+          <span className="answer">{verdictWords(company.verdict).title}</span>
+          <Meter value={company.confidence} label="How sure:" />
+          {company.thesisAt && <span className="sub">Researched {dateLabel(day(company.thesisAt))}</span>}
+        </>
+      ) : has ? (
+        <span>
+          {count(company.promotedFacts, 'reported figure')} from {count(company.documents, 'filing')}
+        </span>
+      ) : (
+        <span className="sub">
+          {company.hasCik ? 'Nothing loaded yet' : 'Does not report to the US regulator'}
+        </span>
+      )}
+    </Link>
+  );
+}
 
 export default async function Home() {
   const companies = await companyList(pool);
+  const groups: [string, string, CompanyListItem[]][] = [
+    ['Researched', 'We read the filings, weighed the good and the bad, and reached a view.', []],
+    ['Figures only', 'You can see their sales, profit and debt. Nobody has weighed them up yet.', []],
+    ['Little to show yet', 'Mineral reads US filings only for now, and has none for these companies.', []],
+  ];
+  for (const company of companies) {
+    const at = company.verdict ? 0 : company.documents + company.promotedFacts > 0 ? 1 : 2;
+    groups[at]![2].push(company);
+  }
+
   return (
     <>
-      <h1>Companies</h1>
-      <p className="sub">
-        Every figure on a company page is read back from the row that recorded it. Follow one far
-        enough and it ends at a filing.
+      <h1>Who makes the magnets?</h1>
+      <p className="lead">
+        Electric cars, wind turbines and phones need strong magnets, and those need rare earths. These
+        companies dig them up, refine them or turn them into magnets. Pick one to see how it is doing, in
+        plain words.
       </p>
-      <table>
-        <thead>
-          <tr>
-            <th>Company</th>
-            <th>Listing</th>
-            <th>Data</th>
-            <th>Thesis</th>
-            <th>Confidence</th>
-            <th>Updated</th>
-          </tr>
-        </thead>
-        <tbody>
-          {companies.map((company) => (
-            <tr key={company.companyId}>
-              <td>
-                <Link href={`/company/${company.companyId}`}>
-                  {company.commonName ?? company.legalName}
-                </Link>
-                <div className="sub">{company.legalName}</div>
-              </td>
-              <td className="num">
-                {company.listings.map((listing) => `${listing.mic}:${listing.ticker}`).join(', ') ||
-                  '--'}
-              </td>
-              <td>
-                {company.documents + company.promotedFacts > 0 ? (
-                  `${company.documents} documents, ${company.promotedFacts} figures`
-                ) : (
-                  <span className="sub">{company.hasCik ? 'none yet' : 'none, no SEC number'}</span>
-                )}
-              </td>
-              <td>
-                {company.verdict ? (
-                  <>
-                    <Verdict verdict={company.verdict} />{' '}
-                    <span className="sub">v{company.thesisVersionNo}</span>
-                  </>
-                ) : (
-                  <span className="sub">{company.documents + company.promotedFacts > 0 ? 'not researched yet' : '--'}</span>
-                )}
-              </td>
-              <td className="num">{pct(company.confidence)}</td>
-              <td className="num sub">{stamp(company.thesisAt)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {groups.map(
+        ([title, hint, list]) =>
+          list.length > 0 && (
+            <section key={title}>
+              <h2>{title}</h2>
+              <p className="sub">{hint}</p>
+              <div className="cards">
+                {list.map((company) => (
+                  <Card key={company.companyId} company={company} />
+                ))}
+              </div>
+            </section>
+          ),
+      )}
 
-      <h2>Supply chains</h2>
-      <p className="sub">
-        A company is one position in a chain. <Link href="/supply-chain/ndpr_oxide">NdPr oxide</Link>{' '}
-        is the first one modelled: ore to concentrate to separated oxide to metal to alloy to magnet
-        to motor.
+      <h2>The whole chain</h2>
+      <p>
+        <Link href="/supply-chain/ndpr_oxide">See every step from ore to motor</Link>, and which company
+        works at each.
       </p>
     </>
   );

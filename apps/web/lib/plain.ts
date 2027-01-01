@@ -1,0 +1,281 @@
+import type { BalanceView, FigureCode, FiscalYearView } from '@mineral/db';
+
+/**
+ * Plain language for a reader who has never opened an annual report.
+ *
+ * Like lib/format.ts, nothing here makes a number. Two stored figures may be
+ * compared ("up from", "more than"), and that is as far as it goes: a growth
+ * rate or a ratio belongs to the analytics engine.
+ */
+
+const SHORT = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 3 });
+
+/** "$224M". The sign is dropped where the sentence already says "lost". */
+export function cash(value: number, currency: string | null): string {
+  const amount = SHORT.format(Math.abs(value));
+  const sign = value < 0 ? '-' : '';
+  if (currency === 'USD') return `${sign}$${amount}`;
+  return `${sign}${amount}${currency ? ` ${currency}` : ''}`;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "2025", or "Jun 2025" when the financial year is not the calendar year. */
+export function yearLabel(periodEnd: string): string {
+  const [year, month] = periodEnd.split('-');
+  return month === '12' ? year! : `${MONTHS[Number(month) - 1]} ${year}`;
+}
+
+/** The same year inside a sentence. */
+export function yearPhrase(periodEnd: string): string {
+  const label = yearLabel(periodEnd);
+  return label.includes(' ') ? `the year to ${label}` : label;
+}
+
+export function dateLabel(date: string): string {
+  const [year, month, day] = date.split('-');
+  return `${Number(day)} ${MONTHS[Number(month) - 1]} ${year}`;
+}
+
+// --- the four questions -----------------------------------------------------
+
+export type Tone = 'good' | 'bad' | 'none';
+export interface Answer {
+  question: string;
+  tone: Tone;
+  answer: string;
+  detail: string;
+}
+
+const last = (years: readonly FiscalYearView[], code: FigureCode) => {
+  const at = years.findLastIndex((year) => year.figures[code]);
+  const year = years[at];
+  if (!year) return null;
+  const now = year.figures[code]!;
+  // The list can skip a year nobody has on record, and then it is not "the year before".
+  const earlier = years[at - 1];
+  const next = earlier && Date.parse(year.periodStart) - Date.parse(earlier.periodEnd) < 31 * 86_400_000;
+  const before = next ? earlier : undefined;
+  return {
+    ...now,
+    when: yearPhrase(year.periodEnd),
+    before: before?.figures[code] ? { ...before.figures[code], when: yearPhrase(before.periodEnd) } : null,
+  };
+};
+
+const silent = (question: string, what: string): Answer => ({
+  question,
+  tone: 'none',
+  answer: 'Not on record',
+  detail: `We have no ${what} from its filings.`,
+});
+
+function sales(years: readonly FiscalYearView[]): Answer {
+  const question = 'Does it sell anything?';
+  const found = last(years, 'revenue');
+  if (!found) return silent(question, 'yearly sales figure');
+  const { value, currency, when, before } = found;
+  if (value <= 0) {
+    return { question, tone: 'bad', answer: 'Not yet', detail: `It reported no sales in ${when}.` };
+  }
+  const change = !before
+    ? ''
+    : value === before.value
+      ? ', the same as the year before'
+      : `, ${value > before.value ? 'up' : 'down'} from ${cash(before.value, before.currency)} the year before`;
+  return {
+    question,
+    tone: 'good',
+    answer: 'Yes',
+    detail: `It sold ${cash(value, currency)} of goods and services in ${when}${change}.`,
+  };
+}
+
+function profit(years: readonly FiscalYearView[]): Answer {
+  const question = 'Does it make a profit?';
+  const found = last(years, 'net_income');
+  if (!found) return silent(question, 'yearly profit figure');
+  const { value, currency, when, before } = found;
+  const prior = before
+    ? ` The year before it ${before.value < 0 ? 'lost' : 'made'} ${cash(Math.abs(before.value), before.currency)}.`
+    : '';
+  return value > 0
+    ? { question, tone: 'good', answer: 'Yes', detail: `It made ${cash(value, currency)} after all costs in ${when}.${prior}` }
+    : { question, tone: 'bad', answer: 'No', detail: `It lost ${cash(Math.abs(value), currency)} after all costs in ${when}.${prior}` };
+}
+
+function cashFlow(years: readonly FiscalYearView[]): Answer {
+  const question = 'Does the business bring in cash?';
+  const found = last(years, 'operating_cash_flow');
+  if (!found) return silent(question, 'yearly cash flow figure');
+  const { value, currency, when } = found;
+  return value > 0
+    ? { question, tone: 'good', answer: 'Yes', detail: `Day-to-day business brought in ${cash(value, currency)} of cash in ${when}.` }
+    : {
+        question,
+        tone: 'bad',
+        answer: 'No',
+        detail: `Day-to-day business used up ${cash(Math.abs(value), currency)} of cash in ${when}. That money has to come from savings, loans or new shares.`,
+      };
+}
+
+function debt(balance: BalanceView | null): Answer {
+  const question = 'Could its cash pay off its debt?';
+  const held = balance?.figures.cash_and_equivalents;
+  const owed = balance?.figures.total_debt;
+  if (!balance || !held) return silent(question, 'recent cash figure');
+  const when = dateLabel(balance.asOfDate);
+  if (!owed) {
+    return {
+      question,
+      tone: 'none',
+      answer: 'Debt not on record',
+      detail: `It held ${cash(held.value, held.currency)} in cash on ${when}. We have no total debt figure for that day, which does not prove there is none.`,
+    };
+  }
+  const covers = held.value >= owed.value;
+  return {
+    question,
+    tone: covers ? 'good' : 'bad',
+    answer: covers ? 'Yes' : 'Not in full',
+    detail: `On ${when} it held ${cash(held.value, held.currency)} in cash and had ${cash(owed.value, owed.currency)} of debt.`,
+  };
+}
+
+export function fourQuestions(years: readonly FiscalYearView[], balance: BalanceView | null): Answer[] {
+  return [sales(years), profit(years), cashFlow(years), debt(balance)];
+}
+
+// --- chart headlines --------------------------------------------------------
+
+/** What a chart shows, as the sentence above it. Null when there is nothing to draw. */
+export function headline(chart: 'sales' | 'profit' | 'building' | 'cash', years: readonly FiscalYearView[]): string | null {
+  const having = (code: FigureCode) => years.filter((year) => year.figures[code]);
+  if (chart === 'sales' || chart === 'cash') {
+    const code = chart === 'sales' ? 'revenue' : 'cash_and_equivalents';
+    const shown = having(code);
+    const [first, final] = [shown[0], shown.at(-1)];
+    if (!first || !final) return null;
+    const noun = chart === 'sales' ? 'Sales' : 'Cash in the bank';
+    const [from, to] = [first.figures[code]!, final.figures[code]!];
+    if (first === final) return `${noun}: ${cash(to.value, to.currency)} in ${yearPhrase(final.periodEnd)}`;
+    const verb = to.value > from.value ? 'went up' : to.value < from.value ? 'went down' : 'ended level';
+    return `${noun} ${verb}: ${cash(from.value, from.currency)} in ${yearPhrase(first.periodEnd)}, ${cash(to.value, to.currency)} in ${yearPhrase(final.periodEnd)}`;
+  }
+  if (chart === 'profit') {
+    const shown = having('net_income');
+    if (shown.length === 0) return null;
+    const won = shown.filter((year) => year.figures.net_income!.value > 0).length;
+    if (shown.length === 1) return won ? 'It made a profit' : 'It lost money';
+    if (won === shown.length) return `It made a profit in all ${shown.length} years`;
+    if (won === 0) return `It lost money in all ${shown.length} years`;
+    return `It made a profit in ${won} of ${shown.length} years`;
+  }
+  const final = years.findLast((year) => year.figures.operating_cash_flow && year.figures.capital_expenditure);
+  if (!final) {
+    const only = having('operating_cash_flow').at(-1);
+    if (!only) return null;
+    const { value, currency } = only.figures.operating_cash_flow!;
+    return `In ${yearPhrase(only.periodEnd)} the business ${value < 0 ? 'used up' : 'brought in'} ${cash(Math.abs(value), currency)} of cash`;
+  }
+  const [came, spent] = [final.figures.operating_cash_flow!.value, final.figures.capital_expenditure!.value];
+  const when = yearPhrase(final.periodEnd);
+  if (came < 0) return `In ${when} the business used up cash, and building work cost more on top`;
+  return came >= spent
+    ? `In ${when} the business paid for its own building work`
+    : `In ${when} building work cost more than the business brought in`;
+}
+
+// --- vocabulary -------------------------------------------------------------
+
+const wording = <T>(map: Record<string, T>, code: string, other: T): T =>
+  Object.hasOwn(map, code) ? map[code]! : other;
+
+const VERDICTS: Record<string, { title: string; meaning: string }> = {
+  bullish: { title: 'Looks promising', meaning: 'The research found more going for this company than against it. Investors call this "bullish".' },
+  bearish: { title: 'Looks weak', meaning: 'The research found more going against this company than for it. Investors call this "bearish".' },
+  neutral: { title: 'Could go either way', meaning: 'The good and the bad roughly balance out. Investors call this "neutral".' },
+  insufficient_evidence: { title: 'Not enough evidence', meaning: 'The filings on record do not say enough to reach a view.' },
+};
+export const verdictWords = (verdict: string) =>
+  wording(VERDICTS, verdict, { title: verdict.replace(/_/g, ' '), meaning: '' });
+
+const STAGES: Record<string, string> = {
+  mining: 'Dig the ore out of the ground',
+  concentration: 'Crush it and throw away the plain rock',
+  separation: 'Split the mix into single elements',
+  refining: 'Clean each one to high purity',
+  metal: 'Turn the powder into metal',
+  alloy: 'Blend it with iron and boron',
+  magnet: 'Press it into strong magnets',
+  motor: 'Build magnets into motors',
+  recycling: 'Recover magnets from old products',
+};
+export const stageWords = (code: string) => wording(STAGES, code, '');
+
+const OUTPUTS: Record<string, string> = {
+  dcf_enterprise_value: 'The whole business, before paying off its debt',
+  dcf_equity_value: 'What is left for shareholders after its debt',
+  dcf_value_per_share: 'The same, for one share',
+};
+export const outputWords = (code: string, name: string) => wording(OUTPUTS, code, name);
+
+const SITE_STATUS: Record<string, string> = {
+  operating: 'running now',
+  planned: 'planned, not built',
+  unknown: 'status not stated',
+};
+export const siteStatusWords = (status: string | null) =>
+  status ? wording(SITE_STATUS, status, status.replace(/_/g, ' ')) : 'status not stated';
+
+/** The order a newcomer would ask in. Modules not listed are shown elsewhere. */
+export const FINDING_QUESTIONS: readonly [string, string][] = [
+  ['company_profile', 'What does the company do?'],
+  ['business_model', 'How does it make money?'],
+  ['commodity_exposure', 'Which materials does it depend on?'],
+  ['industry_position', 'Where does it stand in its industry?'],
+  ['competitive_landscape', 'Who does it compete with?'],
+  ['project_pipeline', 'What is it building next?'],
+  ['management', 'Who runs it?'],
+  ['financial_quality', 'How healthy are its finances?'],
+  ['capital_structure', 'Where does its money come from?'],
+];
+
+/** How far to trust a statement. Groups the statuses of docs/domain. */
+export const TRUST = [
+  { key: 'checked', label: 'Checked against its source', statuses: ['VERIFIED', 'CALCULATED'] },
+  { key: 'filing', label: 'Based on a filing', statuses: ['DERIVED'] },
+  { key: 'guess', label: 'Educated guess', statuses: ['INFERRED', 'HYPOTHESIS'] },
+  { key: 'unknown', label: 'Not known', statuses: ['UNKNOWN'] },
+  { key: 'failed', label: 'Failed a check, do not rely on it', statuses: ['CONTRADICTED', 'UNSUPPORTED', 'STALE'] },
+] as const;
+export const trustOf = (status: string) =>
+  TRUST.find((group) => (group.statuses as readonly string[]).includes(status)) ?? TRUST[3];
+
+const EXCHANGES: Record<string, string> = {
+  XNYS: 'New York Stock Exchange',
+  XNAS: 'Nasdaq',
+  XASE: 'NYSE American',
+  XASX: 'Australian Securities Exchange',
+  XTSE: 'Toronto Stock Exchange',
+  XTSX: 'TSX Venture Exchange',
+  XSHG: 'Shanghai Stock Exchange',
+  XSHE: 'Shenzhen Stock Exchange',
+  XLON: 'London Stock Exchange',
+};
+export const exchangeName = (mic: string) => wording(EXCHANGES, mic, mic);
+
+const REGIONS = new Intl.DisplayNames(['en'], { type: 'region' });
+export const countryName = (code: string | null) => (code ? (REGIONS.of(code) ?? code) : null);
+
+export const GLOSSARY: readonly [string, string][] = [
+  ['Sales (revenue)', 'All the money customers paid for its products, before any costs.'],
+  ['Profit or loss (net income)', 'What is left of sales after every cost. Below zero is a loss.'],
+  ['Cash from the business (operating cash flow)', 'Cash that day-to-day business actually brought in or used up. Unlike profit, it leaves out costs that exist only on paper.'],
+  ['Building work (capital expenditure)', 'Money spent on mines, plants and machines meant to last for years.'],
+  ['Debt', 'Money it borrowed and has to pay back.'],
+  ["Shareholders' part (equity)", 'What would be left for the owners if everything it owns paid off everything it owes, at the values in its books.'],
+  ['Rare earths', 'A group of metals needed for the strong magnets in electric cars, wind turbines, phones and weapons.'],
+  ['NdPr', 'Neodymium and praseodymium, the two rare earths that matter most for magnets.'],
+  ['10-K, 10-Q and 20-F', 'Official reports to the US stock market regulator: yearly, quarterly, and yearly for foreign companies.'],
+];

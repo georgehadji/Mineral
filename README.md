@@ -216,6 +216,7 @@ one. Those tiers have a first model and two fallbacks, asked in order:
 | cheap | extraction, classification | `anthropic/claude-haiku-5.5` | `anthropic/claude-haiku-4.5`, `google/gemini-helium` |
 | strong | synthesis | `anthropic/claude-opus-5.6` | `anthropic/claude-opus-5`, `openai/gpt-6.2-sol` |
 | reviewer | verification | `anthropic/claude-sonnet-5.6` | none, so every finding is checked by the same model |
+| translator | translation | `anthropic/claude-sonnet-5.6` | none; a page shows the English until it answers |
 
 A fallback is asked when a model is down, refuses the request, or gives an
 answer that cannot be used. A provider with no credit or a refused key is left
@@ -272,8 +273,8 @@ twice for the same thing returns the first run rather than writing a second. A
 run against a subject with no ingested evidence is refused outright, because an
 empty snapshot produces confident UNKNOWNs that read like findings.
 
-`pnpm pipeline "MP"` runs all of it: research, verification, facilities and the
-decision, the same steps the web trigger takes. A run that stops part way is
+`pnpm pipeline "MP"` runs all of it: research, verification, facilities, the
+decision and the Greek translation, the same steps the web trigger takes. A run that stops part way is
 picked up where it stopped, and finished modules are not paid for twice.
 
 `pnpm research` runs `CORE_RECIPE`, the cheap path: nine modules, enough to
@@ -323,6 +324,25 @@ answers and costs nothing.
 This repeats work the module runtime already does at write time, on purpose. A
 check that only runs on the way in cannot catch a row that arrived another way,
 and cannot be re-run in a year against a claim whose source has since changed.
+
+## Greek
+
+The research is written and checked in English. The last step of the pipeline
+has Claude Sonnet 5.6 put what the pages show into Greek: the thesis, the
+statements and the reasons behind the assumptions. `research.translations` keeps
+it by the English text, so the same sentence is paid for once and a changed one
+is never shown with an old translation. Quotes stay as the filing has them, and
+the notes of the checks stay in English.
+
+```bash
+pnpm translate "MP"
+pnpm translate --all    # every company with a thesis
+```
+
+Every number has to survive: a translation that loses, adds or changes one, or
+drops a "million", is refused and asked for once more. If that fails too, the
+sentence stays in English on the Greek page. Text that has its Greek already is
+not asked for again.
 
 ## Price against value
 

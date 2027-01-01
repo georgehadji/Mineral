@@ -74,6 +74,7 @@ const STATUS_GREEK: Record<string, string> = {
   interrupted: 'Διακόπηκε',
   rejected: 'Απορρίφθηκε',
   cancelled: 'Ακυρώθηκε',
+  skipped: 'Δεν χρειάστηκε',
 };
 
 export const statusWord = (status: string, t: Say): string => {

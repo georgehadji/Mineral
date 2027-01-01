@@ -213,7 +213,7 @@ export interface RunView {
   /** Rows a backdated run could not place in time, and so did not read. */
   undated: { documents: number; facts: number };
   /** What came after the research, latest attempt of each. */
-  stages: { stage: string; status: string; attempt: number; failure: FailureReason | null }[];
+  stages: { stage: string; status: string; attempt: number; completedAt: string | null; failure: FailureReason | null }[];
   thesisVersionId: UUID | null;
 }
 
@@ -981,7 +981,7 @@ async function attachModules(pool: Pool, rows: RunRow[]): Promise<RunView[]> {
     byRun.set(row.run_id, list);
   }
   const { rows: stageRows } = await pool.query<RunView['stages'][number] & { run_id: string }>(
-    `select distinct on (s.run_id, s.stage) s.run_id, s.stage, s.attempt,
+    `select distinct on (s.run_id, s.stage) s.run_id, s.stage, s.attempt, s.completed_at::text as "completedAt",
             case when s.status = 'running' and s.lease_expires_at <= now()
                  then 'interrupted' else s.status end as status,
             case when s.status = 'failed' then coalesce(s.error->>'reason', 'internal') end as failure

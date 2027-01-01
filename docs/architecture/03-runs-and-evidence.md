@@ -9,7 +9,7 @@ hidden XBRL. These are the decisions that closed those, and what they rule out.
    A process that stops is replaced when its lease expires, and one that comes
    back late cannot write. A job queue was rejected: there is one kind of job.
 2. **What follows a run is a pipeline with recorded stages.** `verify`,
-   `facilities` and `decide` each have a row in `research.run_stages`, because a
+   `facilities`, `decide` and `translate` each have a row in `research.run_stages`, because a
    completed run is never edited. `pnpm pipeline` and the web trigger are the
    same function, and a retry resumes at the stage that failed.
 3. **An answer is accepted before it is cached.** `callModel` takes an `accept`

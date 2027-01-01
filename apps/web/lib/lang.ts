@@ -1,4 +1,4 @@
-/** The two languages of the interface. What the AI and the companies wrote stays as written. */
+/** The two languages of the interface. What the AI wrote is translated and stored; what the companies wrote stays as written. */
 export type Lang = 'en' | 'el';
 
 export const LANG_COOKIE = 'lang';

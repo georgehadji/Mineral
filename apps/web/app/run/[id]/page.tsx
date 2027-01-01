@@ -18,6 +18,7 @@ const stageNames = (t: Say): Record<string, string> => ({
   verify: t('Check every statement', 'Έλεγχος κάθε διαπίστωσης'),
   facilities: t('Find its sites', 'Εύρεση των εγκαταστάσεων'),
   decide: t('Reach a view and a value', 'Συμπέρασμα και αξία'),
+  translate: t('Put it into Greek', 'Μετάφραση στα ελληνικά'),
 });
 const STOPPED = new Set(['failed', 'interrupted']);
 
@@ -48,18 +49,21 @@ export default async function RunPage({
   const running = [run, ...run.stages].some(({ status }) => status === 'running' || status === 'queued');
   const stopped = [run, ...run.stages].some(({ status }) => STOPPED.has(status));
   // Between two steps nothing is running for a moment, and the next one is still to come.
-  // A run with no step after it is one that was started without them, unless it only just ended.
-  const justRead = run.completedAt !== null && Date.now() - Date.parse(run.completedAt) < 60_000;
+  // When nothing has followed for a while, nothing will: the run is from before that step existed,
+  // or was started without it.
+  const lastEnd = Math.max(...[run, ...run.stages].map(({ completedAt }) => (completedAt ? Date.parse(completedAt) : 0)));
   const due =
     !running &&
     !stopped &&
     run.stages.length < Object.keys(names).length &&
-    (run.stages.length > 0 || justRead);
+    Date.now() - lastEnd < 60_000;
   const viewer = stopped && !running ? await currentViewer() : null;
 
   const steps = [
     { name: t('Read the filings', 'Ανάγνωση των εκθέσεων'), status: run.status },
-    ...Object.entries(names).map(([code, name]) => ({
+    ...Object.entries(names)
+      .filter(([code]) => code !== 'translate' || running || due || run.stages.some(({ stage }) => stage === code))
+      .map(([code, name]) => ({
       name,
       status: run.stages.find(({ stage }) => stage === code)?.status ?? 'waiting',
     })),

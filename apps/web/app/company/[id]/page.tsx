@@ -3,10 +3,11 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { companyOverview, companyPage, type FindingView, type ThesisNodeView } from '@mineral/db';
-import { chosenLang, chosenOriginal, chosenSay } from '../../../lib/chosen-lang';
+import { chosenLang, chosenSay } from '../../../lib/chosen-lang';
 import { sayIn, type Say } from '../../../lib/lang';
 import { named } from '../../../lib/vocabulary';
 import { pool } from '../../../lib/pool';
+import { written, type Written } from '../../../lib/written';
 import { currentViewer } from '../../../lib/session';
 import { startRun } from '../../../lib/actions';
 import { day, exact, isUuid, measure, pct, ratio, stamp } from '../../../lib/format';
@@ -148,11 +149,11 @@ async function Proof({ node }: { node: ThesisNodeView }) {
 }
 
 /** A statement from the research, how far to trust it, and the way to its source. */
-async function Finding({ finding }: { finding: FindingView }) {
+async function Finding({ finding, words }: { finding: FindingView; words: Written }) {
   const trust = trustOf(finding.status, await chosenLang());
   return (
     <li>
-      <span lang={await chosenOriginal()}>{finding.statement}</span>{' '}
+      <span {...words(finding.statement)} />{' '}
       <Link href={`/claim/${finding.claimId}`} className="proof">
         <i className={`key ${trust.key}`} />{trust.label}
       </Link>
@@ -184,13 +185,20 @@ export default async function CompanyPage({
   const viewer = await currentViewer();
   const lang = await chosenLang();
   const t = sayIn(lang);
-  const original = await chosenOriginal();
   const { company, thesis, nodes, assumptions, valuation, evidence, changed, runs } = page;
   const { years, balance, stages, facilities, findings } = await companyOverview(
     pool,
     id,
     thesis?.researchRunId ?? null,
   );
+
+  const words = await written([
+    thesis?.summary,
+    ...nodes.map((node) => node.statement),
+    ...findings.map((finding) => finding.statement),
+    ...(changed?.nodes ?? []).flatMap((node) => [node.statement, node.previousStatement]),
+    ...assumptions.map((assumption) => assumption.rationale),
+  ]);
 
   const name = company.commonName ?? company.legalName;
   const country = countryName(company.countryCode, lang);
@@ -262,15 +270,19 @@ export default async function CompanyPage({
         beside={
           thesis ? (
             <>
-              <p className="summary" lang={original}>{thesis.summary}</p>
+              <p className="summary" {...words(thesis.summary)} />
               {conclusions.map((node) => (
                 <p key={node.nodeId} className="after">
-                  <span lang={original}>{node.statement}</span> <Proof node={node} />
+                  <span {...words(node.statement)} /> <Proof node={node} />
                 </p>
               ))}
               <p className="sub after">{verdictWords(thesis.verdict, lang).meaning}</p>
               {lang === 'el' && (
-                <p className="sub">Τα κείμενα της έρευνας είναι στα αγγλικά, όπως τα έγραψε το AI.</p>
+                <p className="sub">
+                  {words(thesis.summary).lang
+                    ? 'Η έρευνα δεν έχει μεταφραστεί ακόμα. Τα κείμενά της είναι στα αγγλικά, όπως τα έγραψε το AI.'
+                    : 'Το AI έγραψε την έρευνα στα αγγλικά και τη μετέφρασε άλλο μοντέλο AI.'}
+                </p>
               )}
             </>
           ) : (
@@ -364,7 +376,7 @@ export default async function CompanyPage({
                 <summary>{question}</summary>
                 <ul className="findings">
                   {found.map((finding) => (
-                    <Finding key={finding.claimId} finding={finding} />
+                    <Finding key={finding.claimId} finding={finding} words={words} />
                   ))}
                 </ul>
               </details>
@@ -532,7 +544,7 @@ export default async function CompanyPage({
                 <ul className="reasons">
                   {reasonsFound.map((node) => (
                     <li key={node.nodeId}>
-                      <p lang={original}>{node.statement}</p>
+                      <p {...words(node.statement)} />
                       <div className="sub">
                         {node.confidence !== null && <span>{t(
                           `${pct(node.confidence)} sure`,
@@ -768,9 +780,9 @@ export default async function CompanyPage({
                   <span className={`tag ${node.change === 'removed' ? 'bad' : 'warn'}`}>
                     {node.change === 'added' ? t('Added', 'Νέο') : node.change === 'removed' ? t('Removed', 'Αφαιρέθηκε') : t('Reworded', 'Νέα διατύπωση')}
                   </span>{' '}
-                  {nodeWord(node.nodeType, t)}: <span lang={original}>{node.statement}</span>
+                  {nodeWord(node.nodeType, t)}: <span {...words(node.statement)} />
                   {node.previousStatement && node.change === 'restated' && (
-                    <span className="sub"> ({t('was', 'πριν')}: <span lang={original}>{node.previousStatement}</span>)</span>
+                    <span className="sub"> ({t('was', 'πριν')}: <span {...words(node.previousStatement)} />)</span>
                   )}
                 </li>
               ))}
@@ -786,7 +798,7 @@ export default async function CompanyPage({
             <tbody>
               {leaned.map((node) => (
                 <tr key={node.nodeId}>
-                  <td lang={original}>{node.statement}</td>
+                  <td {...words(node.statement)} />
                   <td className="num">{pct(node.confidence)}</td>
                   <td>
                     <Anchor node={node} />
@@ -919,7 +931,7 @@ export default async function CompanyPage({
                   ) : (
                     <span className="sub">--</span>
                   )}
-                  {assumption.rationale && <div className="sub" lang={original}>{assumption.rationale}</div>}
+                  {assumption.rationale && <div className="sub" {...words(assumption.rationale)} />}
                 </td>
               </tr>
             ))}

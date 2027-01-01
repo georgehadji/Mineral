@@ -6,6 +6,7 @@ import { chosenLang, chosenOriginal, chosenSay } from '../../../lib/chosen-lang'
 import { sayIn, type Say } from '../../../lib/lang';
 import { named } from '../../../lib/vocabulary';
 import { pool } from '../../../lib/pool';
+import { written } from '../../../lib/written';
 import { isUuid, day, exact, pct, stamp } from '../../../lib/format';
 import { checkWords, dateLabel, trustOf } from '../../../lib/plain';
 import { Crumbs, Facts, Status, Table, Tier } from '../../ui';
@@ -27,18 +28,30 @@ export default async function ClaimPage({ params }: { params: Promise<{ id: stri
   const lang = await chosenLang();
   const t = sayIn(lang);
   const original = await chosenOriginal();
+  const words = await written([claim.statement, ...claim.otherVersions.map((other) => other.statement)]);
 
   return (
     <>
       <section className="opening">
         <div className="title">
           <Crumbs trail={[[`/company/${claim.companyId}`, claim.companyName]]} here={t('Statement', 'Διαπίστωση')} />
-          <h1 className="statement" lang={original}>{claim.statement}</h1>
+          <h1 className="statement" {...words(claim.statement)} />
           <p className="after">
             <i className={`key ${trustOf(claim.status, lang).key}`} />
             {trustOf(claim.status, lang).label}.
           </p>
-          {lang === 'el' && <p className="sub">Η διαπίστωση και τα αποσπάσματα μένουν στη γλώσσα που γράφτηκαν.</p>}
+          {lang === 'el' && (
+            words(claim.statement).lang ? (
+              <p className="sub">Η διαπίστωση δεν έχει μεταφραστεί ακόμα. Τα αποσπάσματα μένουν στη γλώσσα της έκθεσης.</p>
+            ) : (
+              <>
+                <p className="sub">
+                  Μετάφραση από AI. Το πρωτότυπο: <span lang="en">{claim.statement}</span>
+                </p>
+                <p className="sub">Τα αποσπάσματα μένουν στη γλώσσα της έκθεσης.</p>
+              </>
+            )
+          )}
         </div>
       </section>
 
@@ -148,7 +161,7 @@ export default async function ClaimPage({ params }: { params: Promise<{ id: stri
                     <Status status={other.status} />
                   </td>
                   <td>
-                    <Link href={`/claim/${other.claimId}`} lang={original}>{other.statement}</Link>
+                    <Link href={`/claim/${other.claimId}`} {...words(other.statement)} />
                   </td>
                 </tr>
               ))}

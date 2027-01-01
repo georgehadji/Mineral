@@ -82,3 +82,25 @@ it('does not excuse a thousandfold error against a stored figure', () => {
   const [stored] = factQuantities('150090', 'USD', 'USD');
   expect(supports(stated!, stored!)).toBe('no');
 });
+
+// Both from the USA Rare Earth run, where they made true claims unsupported.
+describe('figures as a filing sets them out', () => {
+  it('gives an amount the word that follows it, not the one before', () => {
+    const statement = 'Gross result went from a $106 thousand profit in Q1 to a $1,583 thousand loss in Q2.';
+    expect(statedQuantities(statement).map(({ direction }) => direction)).toEqual(['positive', 'negative']);
+    const [, loss] = statedQuantities(statement);
+    expect(supports(loss!, factQuantities('-1583000', 'USD', 'USD')[0]!)).toBe('supported');
+    const [profit] = statedQuantities('It made a $1,583 thousand profit.');
+    expect(supports(profit!, factQuantities('-1583000', 'USD', 'USD')[0]!)).toBe('no');
+  });
+
+  it('reads the cells of a table quoted with its header at the scale it gives', () => {
+    const table = '(In thousands) United States $ 1,059 $ 3,761 Europe 1,804 10,305 Asia 139 455 Total revenue $ 3,002 $ 14,521';
+    expect(
+      holds('Of $14.5 million, $3.8 million came from the United States, $10.3 million from Europe and $0.5 million from Asia.', table),
+    ).toBe(true);
+    expect(holds('Revenue was $14.9 million.', table)).toBe(false);
+    expect(holds('Revenue was $14.5 billion.', table)).toBe(false);
+    expect(holds('Revenue was $14.5 million.', table.replace('(In thousands) ', ''))).toBe(false);
+  });
+});

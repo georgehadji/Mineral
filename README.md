@@ -302,7 +302,8 @@ at error or critical severity is set aside, and the status event records which
 check did it. It becomes `CONTRADICTED` when another claim disagrees with it and
 `UNSUPPORTED` when the evidence it cites does not show what it says, which
 includes a real figure cited to the wrong passage. Neither is used further on. A
-figure the quote cut off but its own passage contains is only a warning.
+figure the quote cut off but its own passage contains is only a warning, and so
+is a correct total of figures the claim lists and cites.
 Verifying a run again corrects the labels an earlier pass gave.
 
 The rules cannot tell that a real quote says something other than the claim

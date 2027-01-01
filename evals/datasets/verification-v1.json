@@ -1,6 +1,6 @@
 {
   "dataset": "verification",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "target": "packages/research/src/verification.ts",
   "notes": [
     "Labelled cases for the deterministic verification rules. Each case names one",
@@ -864,6 +864,102 @@
           "claimKey": "output"
         }
       ]
+    },
+    {
+      "id": "label-short-figure-cut-off-by-the-quote",
+      "group": "label",
+      "expect": "kept",
+      "claim": {
+        "claimType": "metric",
+        "statement": "The buyer takes up to 15% of output under a 12-year contract.",
+        "evidence": [
+          {
+            "quote": "the Company signed an offtake agreement",
+            "chunkText": "In May the Company signed an offtake agreement. It is a 12-year contract for up to 15% of output.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "label-short-figure-of-another-kind-in-the-passage",
+      "group": "label",
+      "expect": "unsupported",
+      "claim": {
+        "claimType": "metric",
+        "statement": "The buyer takes up to 15% of output.",
+        "evidence": [
+          {
+            "quote": "the Company signed an offtake agreement",
+            "chunkText": "On May 15 the Company signed an offtake agreement for 15 cargoes.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "label-price-row-cut-off-by-the-quote",
+      "group": "label",
+      "expect": "kept",
+      "claim": {
+        "claimType": "metric",
+        "statement": "The resource assumes an oxide price of US$250.00/kg.",
+        "evidence": [
+          {
+            "quote": "Oxide prices used in the resource",
+            "chunkText": "Oxide prices used in the resource (US$/kg) Oxide A 250.00 0.01",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "label-total-of-cited-figures",
+      "group": "label",
+      "expect": "kept",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Three customers took 77% of revenue: 33%, 24% and 20%.",
+        "evidence": [
+          {
+            "quote": "Customer 1 33% Customer 2 24% Customer 3 20%",
+            "chunkText": "Customer 1 33% Customer 2 24% Customer 3 20%",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "label-wrong-total-of-cited-figures",
+      "group": "label",
+      "expect": "unsupported",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Three customers took 79% of revenue: 33%, 24% and 20%.",
+        "evidence": [
+          {
+            "quote": "Customer 1 33% Customer 2 24% Customer 3 20%",
+            "chunkText": "Customer 1 33% Customer 2 24% Customer 3 20%",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "label-total-with-an-uncited-part",
+      "group": "label",
+      "expect": "unsupported",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Three customers took 77% of revenue: 33%, 24% and 20%.",
+        "evidence": [
+          {
+            "quote": "Customer 1 33% Customer 2 24%",
+            "chunkText": "Customer 1 33% Customer 2 24%",
+            "sourceTier": 1
+          }
+        ]
+      }
     }
   ]
 }

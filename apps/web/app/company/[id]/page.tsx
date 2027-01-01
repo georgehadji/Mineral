@@ -144,7 +144,13 @@ export default async function CompanyPage({
   }));
   const hasMoney = years.length > 0 || balance !== null;
   const { total_assets: owns, total_liabilities: owes } = balance?.figures ?? {};
-  const equity = balance?.figures.stockholders_equity ?? balance?.figures.total_equity;
+  const preferred = balance?.figures.preferred_equity;
+  // The total first: it counts the part of subsidiaries others own, as what the company owns does.
+  const equity = balance?.figures.total_equity ?? balance?.figures.stockholders_equity;
+  const unexplained =
+    owns && owes && equity
+      ? Math.abs(owns.value - owes.value - equity.value - (preferred?.value ?? 0)) > owns.value / 100
+      : false;
   const titles = {
     sales: headline('sales', years),
     profit: headline('profit', years),
@@ -310,7 +316,7 @@ export default async function CompanyPage({
               </ChartCard>
             )}
             {titles.cash && (
-              <ChartCard title={titles.cash} meaning="Cash against total debt, on the last day of each financial year.">
+              <ChartCard title={titles.cash} meaning="Cash against total debt, on the last day of each financial year. Short-term investments are not in these bars.">
                 <YearColumns years={years} series={SAVINGS} />
               </ChartCard>
             )}
@@ -324,8 +330,15 @@ export default async function CompanyPage({
                     { label: 'Owns', note: 'plants, land, cash, stock', tone: 'blue' as const, figure: owns },
                     ...(owes ? [{ label: 'Owes', note: 'loans, bills, other duties', tone: 'orange' as const, figure: owes }] : []),
                     ...(equity ? [{ label: "Shareholders' part", note: 'the owners’ share in its books', tone: 'aqua' as const, figure: equity }] : []),
+                    ...(preferred ? [{ label: 'Preferred shares', note: 'paid before ordinary shares', tone: 'yellow' as const, figure: preferred }] : []),
                   ]}
                 />
+                {unexplained && (
+                  <p className="sub">
+                    The parts do not add up to what it owns. The rest is something we have no figure
+                    for, such as special shares that are listed apart from both.
+                  </p>
+                )}
               </ChartCard>
             )}
           </div>

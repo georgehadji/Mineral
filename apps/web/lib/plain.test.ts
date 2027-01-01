@@ -27,9 +27,19 @@ describe('plain words', () => {
       year(2025, { revenue: 150e6, net_income: -20e6, operating_cash_flow: -3e6 }),
     ];
     const answers = fourQuestions(years, balance({ cash_and_equivalents: 50e6, total_debt: 80e6 }));
-    expect(answers.map((a) => a.answer)).toEqual(['Yes', 'No', 'No', 'Not in full']);
+    expect(answers.map((a) => a.answer)).toEqual(['Yes', 'No', 'No', 'Not from cash alone']);
     expect(answers[0]!.detail).toContain('down from $200M');
     expect(answers[1]!.detail).toContain('lost $20M after all costs in 2025. The year before it made $10M');
+  });
+
+  it('counts short-term investments before saying debt cannot be paid', () => {
+    const debt = (values: Partial<Record<FigureCode, number>>) => fourQuestions([], balance(values))[3]!;
+    const short = debt({ cash_and_equivalents: 50e6, total_debt: 80e6 });
+    expect([short.tone, short.detail.includes('We have no figure for those')]).toEqual(['none', true]);
+    const enough = debt({ cash_and_equivalents: 50e6, short_term_investments: 40e6, total_debt: 80e6 });
+    expect([enough.tone, enough.answer]).toEqual(['good', 'Yes, with its investments']);
+    expect(debt({ cash_and_equivalents: 50e6, short_term_investments: 10e6, total_debt: 80e6 }).tone).toBe('bad');
+    expect(debt({ cash_and_equivalents: 90e6, total_debt: 80e6 }).answer).toBe('Yes');
   });
 
   it('calls a missing figure missing, never zero', () => {

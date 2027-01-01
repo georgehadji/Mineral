@@ -165,7 +165,11 @@ export async function YearColumns({ years, series: asked }: { years: readonly Fi
         <p className="sub">{t('Not on record:', 'Δεν έχουμε στοιχεία για:')} {absent.map(({ label }) => label.toLowerCase()).join(', ')}.</p>
       )}
       <details className="numbers">
-        <summary>{t('Show the numbers and their filings', 'Δείξε τα ποσά και τις εκθέσεις τους')}</summary>
+        <summary>
+          {shown.some((year) => series.some(({ code }) => year.figures[code]?.sourceDocumentVersionId))
+            ? t('Show the numbers and their filings', 'Δείξε τα ποσά και τις εκθέσεις τους')
+            : t('Show the numbers', 'Δείξε τα ποσά')}
+        </summary>
         <Table label={`${series.map((one) => one.label).join(t(' and ', ' και '))} ${t('by financial year', 'ανά οικονομικό έτος')}`}>
             <thead>
               <tr>

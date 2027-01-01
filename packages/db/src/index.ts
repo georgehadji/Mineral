@@ -14,6 +14,7 @@ export {
   type IngestXbrlFactsInput,
   type IngestXbrlFactsResult,
 } from './ingest-repository.ts';
+export { recordReportFigures, type ReportReading } from './statement-repository.ts';
 export {
   recordCalculation,
   type RecordCalculationInput,

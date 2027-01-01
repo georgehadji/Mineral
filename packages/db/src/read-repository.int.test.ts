@@ -417,6 +417,11 @@ describe.skipIf(!url)('web read models', () => {
     expect(row!.verdict).toBe('bullish');
     expect(row!.thesisVersionNo).toBe(2);
     expect(row!.listings.map((listing) => listing.ticker)).toContain('CRML');
+    expect(row!.documents).toBeGreaterThanOrEqual(1);
+    expect(row!.promotedFacts).toBeGreaterThanOrEqual(2);
+    expect(row!.hasCik).toBe(true);
+    // Nothing can be ingested for an issuer the SEC does not know.
+    expect(companies.find((company) => company.commonName === 'Iluka Resources')!.hasCik).toBe(false);
   });
 
   it('assembles the company page from the thesis, its assumptions and its valuation', async () => {

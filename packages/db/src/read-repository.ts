@@ -38,6 +38,14 @@ export interface CompanySummary {
   thesisAt: string | null;
 }
 
+/** A row of the company list: whether there is anything to research, too. */
+export interface CompanyListItem extends CompanySummary {
+  documents: number;
+  promotedFacts: number;
+  /** False when nothing can be ingested: EDGAR is the only source there is. */
+  hasCik: boolean;
+}
+
 export type ThesisAnchor =
   | { kind: 'claim'; claimId: UUID; claimKey: string; status: string }
   | { kind: 'assumption'; assumptionVersionId: UUID; code: string; value: number | null }
@@ -344,17 +352,31 @@ const LATEST_THESIS_LATERAL = `
 
 // --- company list -----------------------------------------------------------
 
-export async function companyList(pool: Pool): Promise<CompanySummary[]> {
-  const { rows } = await pool.query<CompanyRow>(
+export async function companyList(pool: Pool): Promise<CompanyListItem[]> {
+  const { rows } = await pool.query<
+    CompanyRow & { documents: number; promoted_facts: number; has_cik: boolean }
+  >(
     `select c.id, c.legal_name, c.common_name, c.country_code, c.website,
             ${LISTINGS_SELECT},
-            t.version_no, t.verdict, t.confidence, t.thesis_at
+            t.version_no, t.verdict, t.confidence, t.thesis_at,
+            (select count(*)::int from evidence.document_subjects ds
+              where ds.entity_id = c.id) as documents,
+            (select count(*)::int from evidence.facts f
+               join evidence.fact_versions fv on fv.id = f.current_version_id
+              where f.entity_id = c.id and fv.status = 'promoted') as promoted_facts,
+            exists (select 1 from core.company_identifiers ci
+                     where ci.company_id = c.id and ci.id_type = 'cik') as has_cik
        from core.companies c
        ${LATEST_THESIS_LATERAL}
       where c.status = 'active'
       order by coalesce(c.common_name, c.legal_name)`,
   );
-  return rows.map(toSummary);
+  return rows.map((row) => ({
+    ...toSummary(row),
+    documents: row.documents,
+    promotedFacts: row.promoted_facts,
+    hasCik: row.has_cik,
+  }));
 }
 
 // --- company page -----------------------------------------------------------

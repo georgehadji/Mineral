@@ -18,6 +18,7 @@ export default async function Home() {
           <tr>
             <th>Company</th>
             <th>Listing</th>
+            <th>Data</th>
             <th>Thesis</th>
             <th>Confidence</th>
             <th>Updated</th>
@@ -37,13 +38,20 @@ export default async function Home() {
                   '--'}
               </td>
               <td>
+                {company.documents + company.promotedFacts > 0 ? (
+                  `${company.documents} documents, ${company.promotedFacts} figures`
+                ) : (
+                  <span className="sub">{company.hasCik ? 'none yet' : 'none, no SEC number'}</span>
+                )}
+              </td>
+              <td>
                 {company.verdict ? (
                   <>
                     <Verdict verdict={company.verdict} />{' '}
                     <span className="sub">v{company.thesisVersionNo}</span>
                   </>
                 ) : (
-                  <span className="sub">no thesis yet</span>
+                  <span className="sub">{company.documents + company.promotedFacts > 0 ? 'not researched yet' : '--'}</span>
                 )}
               </td>
               <td className="num">{pct(company.confidence)}</td>

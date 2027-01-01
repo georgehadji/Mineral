@@ -107,6 +107,29 @@ export interface FetchedResource {
   contentType: string;
 }
 
+/** EDGAR answered, and not with the resource. The status says which it was. */
+export class EdgarHttpError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'EdgarHttpError';
+    this.status = status;
+  }
+}
+
+/**
+ * The figures a filer has reported, or null for one that has never reported
+ * any: EDGAR has no such file for it and answers 404.
+ */
+export async function fetchCompanyFacts(cik: string, userAgent?: string): Promise<FetchedResource | null> {
+  try {
+    return await fetchEdgar(companyFactsUrl(cik), userAgent);
+  } catch (error) {
+    if (error instanceof EdgarHttpError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 /**
  * SEC declines anonymous traffic outright, so an unset SEC_USER_AGENT is a
  * configuration error rather than a request to retry. The header must name a
@@ -133,7 +156,10 @@ export async function fetchEdgar(
       response.status === 403
         ? ' (SEC requires SEC_USER_AGENT to carry a name and contact email)'
         : '';
-    throw new Error(`GET ${url} failed: ${response.status} ${response.statusText}${hint}`);
+    throw new EdgarHttpError(
+      `GET ${url} failed: ${response.status} ${response.statusText}${hint}`,
+      response.status,
+    );
   }
   return {
     url,

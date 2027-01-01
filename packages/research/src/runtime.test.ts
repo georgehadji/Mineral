@@ -124,6 +124,12 @@ describe('module output validation', () => {
     expect(fault({ evidence: [{ chunk_id: 'c1', quote: 'too short' }] })).toMatch(/no usable quote/);
   });
 
+  it('takes a short Chinese quote, which says as much as a longer English one', () => {
+    expect(fault({ evidence: [{ chunk_id: 'c1', quote: '折现率为：13.22%' }] })).toBeNull();
+    expect(fault({ evidence: [{ chunk_id: 'c1', quote: '产品价格波动风险' }] })).toBeNull();
+    expect(fault({ evidence: [{ chunk_id: 'c1', quote: '折现率' }] })).toMatch(/no usable quote/);
+  });
+
   it('faults a citation that names both a chunk and a fact', () => {
     expect(
       fault({ evidence: [{ chunk_id: 'c1', fact_version_id: 'f1', quote: 'produced 45,455 metric tons' }] }),

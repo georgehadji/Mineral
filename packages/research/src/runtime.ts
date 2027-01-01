@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ModelTask } from '@mineral/ai';
 import type { UUID } from '@mineral/domain';
+import { hanIn } from './chinese.ts';
 
 /**
  * The module runtime (report F). A module receives a context and returns
@@ -191,8 +192,13 @@ export type AssumptionProposal = z.infer<typeof AssumptionProposalSchema>;
 export type FacilityProposal = z.infer<typeof FacilityProposalSchema>;
 export type ModuleOutput = z.infer<typeof ModuleOutputSchema>;
 
-/** Minimum quote length. A three-word quote matches by accident. */
+/**
+ * Minimum quote length, in English letters. A three-word quote matches by
+ * accident. A Chinese character says what about three letters do: a discount
+ * rate and its value is eleven characters, and is no accident.
+ */
 const MIN_QUOTE_CHARS = 16;
+const lengthOf = (quote: string): number => quote.trim().length + 2 * hanIn(quote);
 
 export class ModuleOutputError extends Error {
   constructor(message: string) {
@@ -225,7 +231,7 @@ export function citationFault(claim: ModuleOutput['claims'][number]): string | n
   for (const ref of claim.evidence) {
     const targets = [ref.chunk_id, ref.fact_version_id].filter((t) => t !== null && t !== '');
     if (targets.length !== 1) return 'must cite exactly one of chunk_id or fact_version_id';
-    if (ref.chunk_id && (!ref.quote || ref.quote.trim().length < MIN_QUOTE_CHARS)) {
+    if (ref.chunk_id && (!ref.quote || lengthOf(ref.quote) < MIN_QUOTE_CHARS)) {
       return 'cites a chunk with no usable quote';
     }
   }

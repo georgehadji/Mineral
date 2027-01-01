@@ -212,5 +212,6 @@ export const closeUp = (text: string): string =>
 export const CHINESE_RULES =
   'Some of the evidence is in Chinese. Write every statement in English, and copy every quote in ' +
   'the original Chinese, never translated. Mind the units: \u4e07 is ten thousand and \u4ebf is a hundred ' +
-  'million, so 14.9\u4ebf\u5143 is RMB 1.49 billion and 3.2\u4e07\u5428 is 32,000 tonnes. Restating a figure in ' +
-  'another scale like this is copying it, as long as it keeps the same digits.';
+  'million. Work them into the number and never write them beside it: 14.9\u4ebf\u5143 is RMB 1.49 billion, ' +
+  '3.2\u4e07\u5428 is 32,000 tonnes and 49\u4e07\u5143/\u5428 is RMB 490,000 per tonne. That is copying a figure, not ' +
+  'making one. Quote a figure together with the words that say what it is, not the digits alone.';

@@ -1,4 +1,5 @@
 import type { UUID } from '@mineral/domain';
+import { closeUp } from './chinese.ts';
 import { factQuantities, fold, isDistinctive, quotedQuantities, statedQuantities, supports, type Quantity } from './quantity.ts';
 
 /**
@@ -99,7 +100,7 @@ function isFinancial(claim: VerifiableClaim): boolean {
 const WEAK_TIER = 4;
 
 /** Filings wrap lines; a quote copied across a wrap is still the same quote. */
-const squeeze = (text: string): string => fold(text).replace(/\s+/g, ' ').trim();
+const squeeze = (text: string): string => closeUp(fold(text)).replace(/\s+/g, ' ').trim();
 
 export function quoteIsContained(quote: string, chunkText: string): boolean {
   const wanted = squeeze(quote);

@@ -124,4 +124,21 @@ describe('figures as a filing sets them out', () => {
     expect(holds('Revenue was A$556.5 million.', 'A$ million 2026 2025 Revenue 556.5 463.3')).toBe(true);
     expect(holds('Revenue was A$556.5 million.', '$m $m Revenue 556.5 463.3')).toBe(true);
   });
+
+  it.each([
+    ['Revenue was RMB 14.991 billion.', '公司实现营业收入149.91亿元，同比增长31.83%', true],
+    ['Net profit rose 304.94% to RMB 839.01 million.', '归属于上市公司股东的净利润8.3901 亿元，同比增长\n304.94%', true],
+    ['It produced 32,000 tonnes.', '稀土氧化物产量3.2万吨', true],
+    ['It produced 32 tonnes.', '稀土氧化物产量3.2万吨', false],
+    ['The top 5 customers took 41.5% of sales.', '前五名客户销售额占年度销售总额41.5%', true],
+    ['It has 12 subsidiaries.', '公司拥有十二家子公司', true],
+    ['Revenue rose 3.2%.', '营业收入同比下降3.2%', false],
+    ['It made a loss of RMB 2.1 million.', '净亏损210万元', true],
+    ['Cash was $4.7 billion.', '货币资金47亿元', false],
+    ['It owes RMB 12.35 million.', '单位：万元 币种：人民币\n合计 1,234.56', true],
+    ['It made a profit of RMB 839,014,104.85.', '净利润（净亏损以“－”号填列） 839,014,104.85', true],
+    ['They cost RMB 100 million and RMB 200 million.', '分别为1亿元，2亿元', true],
+  ])('checks "%s" against a Chinese report', (statement, quote, held) => {
+    expect(holds(statement, quote)).toBe(held);
+  });
 });

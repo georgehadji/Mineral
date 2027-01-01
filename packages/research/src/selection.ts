@@ -1,3 +1,4 @@
+import { closeUp, hanIn, IN_CHINESE } from './chinese.ts';
 import type { ContextChunk } from './runtime.ts';
 
 /**
@@ -12,8 +13,14 @@ import type { ContextChunk } from './runtime.ts';
  * selection, which is what lets a module run be replayed from its manifest.
  */
 
-/** Chunks a prompt has room for. */
+/** Chunks a prompt has room for, when they are in English. */
 export const CHUNK_BUDGET = 40;
+
+/**
+ * The places a chunk takes up. A Chinese character costs a model about what an
+ * English word does, so a page of it says, and costs, some three times as much.
+ */
+const placesOf = (chunk: ContextChunk): number => 1 + hanIn(chunk.text) / 1000;
 
 /** How many of the newest documents are sure of a place, and of how much. */
 const RECENT_DOCUMENTS = 4;
@@ -26,17 +33,16 @@ const MOST_PER_TERM = 3;
  * How much of what a module needs is in a text. Distinct terms count first: a
  * passage with "debt", "maturity" and "covenant" is about financing, and one
  * with "debt" nine times is a table of contents. A term matches from the start
- * of a word, so "separat" finds separation and separated.
+ * of a word, so "separat" finds separation and separated. A Chinese text has no
+ * such starts, so there its own names for the topic match anywhere.
  */
 function matcher(topics: readonly string[]): (text: string) => number {
-  const patterns = topics.map(
-    (topic) =>
-      new RegExp(
-        `\\b${topic.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')}`,
-        'gi',
-      ),
-  );
-  return (text) => {
+  const patterns = topics.map((topic) => {
+    const english = `\\b${topic.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')}`;
+    return new RegExp([english, ...(IN_CHINESE[topic] ?? [])].join('|'), 'gi');
+  });
+  return (raw) => {
+    const text = closeUp(raw);
     let distinct = 0;
     let total = 0;
     for (const pattern of patterns) {
@@ -61,7 +67,18 @@ export function selectChunks(
   topics: readonly string[],
   budget: number = CHUNK_BUDGET,
 ): ContextChunk[] {
-  if (chunks.length <= budget) return [...chunks];
+  const places = new Map(chunks.map((chunk) => [chunk, placesOf(chunk)]));
+  // The first is always in, and the last may run over by part of a chunk.
+  const fill = (candidates: readonly { chunk: ContextChunk; position: number; score: number }[], room: number) => {
+    const taken = [];
+    for (const candidate of candidates) {
+      if (room < 1) break;
+      taken.push(candidate);
+      room -= places.get(candidate.chunk)!;
+    }
+    return taken;
+  };
+  if (chunks.reduce((sum, chunk) => sum + places.get(chunk)!, 0) <= budget) return [...chunks];
 
   const score = matcher(topics);
   const ranked = chunks
@@ -81,13 +98,11 @@ export function selectChunks(
 
   const chosen = new Set(
     recent.flatMap(({ documentVersionId }) =>
-      ranked.filter(({ chunk }) => chunk.documentVersionId === documentVersionId).slice(0, share),
+      fill(ranked.filter(({ chunk }) => chunk.documentVersionId === documentVersionId), share),
     ),
   );
-  for (const candidate of ranked) {
-    if (chosen.size >= budget) break;
-    chosen.add(candidate);
-  }
+  const used = [...chosen].reduce((sum, { chunk }) => sum + places.get(chunk)!, 0);
+  for (const candidate of fill(ranked.filter((each) => !chosen.has(each)), budget - used)) chosen.add(candidate);
   return [...chosen].sort((a, b) => a.position - b.position).map(({ chunk }) => chunk);
 }
 

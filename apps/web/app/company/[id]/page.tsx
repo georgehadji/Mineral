@@ -318,8 +318,8 @@ export default async function CompanyPage({
         <section>
           <h2 id="money">Its money</h2>
           <p className="sub">
-            Every bar is a figure the company reported to the US stock market regulator. Point at a
-            year, or tap it, for details.
+            Every bar is a figure from the company’s own official reports. Point at a year, or tap it,
+            for details.
             {thesis && years.length > 0 &&
               ` The newest full year here is ${yearPhrase(years.at(-1)!.periodEnd)}. The research above may quote newer reports.`}
           </p>
@@ -340,7 +340,7 @@ export default async function CompanyPage({
               </ChartCard>
             )}
             {titles.cash && (
-              <ChartCard title={titles.cash} meaning="Cash against total debt, on the last day of each financial year. Short-term investments are not in these bars.">
+              <ChartCard title={titles.cash} meaning="Cash it can use at once, next to total debt, on the last day of each financial year. Money in term deposits and other short-term investments is not in these bars.">
                 <YearColumns years={years} series={SAVINGS} />
               </ChartCard>
             )}
@@ -422,10 +422,11 @@ export default async function CompanyPage({
         <div className="panel">
           <p>
             <strong>No estimate.</strong>{' '}
-            {thesis ? 'This research came without one. ' : ''}
-            Mineral estimates a value as part of its research, and only when a company had a year in
-            which the business brought in more cash than it spent on building. Without one, any number
-            would be a guess dressed up as a fact.
+            {thesis
+              ? 'This research came without one. '
+              : 'Mineral has not finished any research on this company yet, and an estimate is part of that. '}
+            It gives one only when a company had a year in which the business brought in more cash than
+            it spent on building. Without such a year, any number would be a guess dressed up as a fact.
           </p>
         </div>
       )}

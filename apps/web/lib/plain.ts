@@ -164,7 +164,7 @@ export function headline(chart: 'sales' | 'profit' | 'building' | 'cash', years:
     const shown = having(code);
     const [first, final] = [shown[0], shown.at(-1)];
     if (!first || !final) return null;
-    const noun = chart === 'sales' ? 'Sales' : 'Cash in the bank';
+    const noun = chart === 'sales' ? 'Sales' : 'Cash on hand';
     const [from, to] = [first.figures[code]!, final.figures[code]!];
     // Sales happen over a year; cash is counted on its last day.
     const at = (end: string) => (chart === 'sales' ? `in ${yearPhrase(end)}` : `at the end of ${yearLabel(end)}`);

@@ -50,6 +50,8 @@ export interface RecordCalculationInput {
   period?: FactPeriod;
   researchRunId?: UUID | null;
   scenarioId?: UUID | null;
+  /** False for a case that bounds a result: it is kept, and is no fact of its own. */
+  promote?: boolean;
 }
 
 export interface RecordCalculationResult {
@@ -92,7 +94,7 @@ export async function recordCalculation(
     // A result computed from a superseded figure is a true record of an old
     // calculation and a false statement of the current one. The run is kept;
     // the fact is not touched.
-    if (!(await inputsAreCurrent(client, input))) {
+    if (input.promote === false || !(await inputsAreCurrent(client, input))) {
       return {
         calculationRunId, promoted: 0, unchanged: 0, superseded: 0, derivations: 0,
         outputVersions: {}, epistemicStatus,

@@ -123,6 +123,8 @@ describe('figures as a filing sets them out', () => {
     expect(holds('Revenue was A$556.5 billion.', `2026 2025 $'000 $'000 ${row}`)).toBe(false);
     expect(holds('Revenue was A$556.5 million.', 'A$ million 2026 2025 Revenue 556.5 463.3')).toBe(true);
     expect(holds('Revenue was A$556.5 million.', '$m $m Revenue 556.5 463.3')).toBe(true);
+    expect(holds('It issued 0.673 million shares.', "of shares shares '000 A$ '000 performance rights 673")).toBe(true);
+    expect(holds('It issued 0.673 billion shares.', "of shares shares '000 A$ '000 performance rights 673")).toBe(false);
   });
 
   it.each([
@@ -137,6 +139,9 @@ describe('figures as a filing sets them out', () => {
     ['Cash was $4.7 billion.', '货币资金47亿元', false],
     ['It owes RMB 12.35 million.', '单位：万元 币种：人民币\n合计 1,234.56', true],
     ['It made a profit of RMB 839,014,104.85.', '净利润（净亏损以“－”号填列） 839,014,104.85', true],
+    ['A rise of 50 basis points would cost it.', '利率上升 50 个基点', true],
+    ['It holds 23.06% of the market.', '市场占有率为 23. 06%', true],
+    ['It sold RMB 48.33 億 of magnets.', '主营业务收入 4,832,872,247.45 元', true],
     ['They cost RMB 100 million and RMB 200 million.', '分别为1亿元，2亿元', true],
   ])('checks "%s" against a Chinese report', (statement, quote, held) => {
     expect(holds(statement, quote)).toBe(held);

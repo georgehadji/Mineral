@@ -114,7 +114,12 @@ const withDigits = (text: string): string =>
     });
 
 /** A full-width comma parts two figures, and a plain one sits inside them. */
-const plainly = (text: string): string => fold(text.replace(/\uff0c/g, ', '));
+const plainly = (text: string): string =>
+  fold(text.replace(/\uff0c/g, ', '))
+    .replace(/億/g, '亿')
+    .replace(/萬/g, '万')
+    // "23. 06%": a PDF leaves a gap after the point of some figures.
+    .replace(/(?<=\d)\. (?=\d+\s?%)/g, '.');
 
 // --- the grammar ------------------------------------------------------------
 
@@ -154,7 +159,7 @@ const MASS_KG: Readonly<Record<string, number>> = { t: 1000, kg: 1, lb: 0.453592
 
 const UNITS: readonly (readonly [RegExp, QuantityKind, string | null])[] = [
   [/^(?:%|percent(?:age points?)?|per cent|pp|个百分点)$/, 'percent', null],
-  [/^(?:bps?|basis points?)$/, 'percent', 'bp'],
+  [/^(?:bps?|basis points?|个?基点)$/, 'percent', 'bp'],
   [/^(?:x|times|倍)$/, 'multiple', null],
   [/(?:metric tons?|metric tonnes?|tonnes?|mt|^t|吨)$/, 'mass', 't'],
   [/short tons?$/, 'mass', 'st'],
@@ -172,7 +177,7 @@ const COUNTED =
 const UNIT =
   `%|percent(?:age\\s+points?)?\\b|per\\s+cent\\b|pp\\b|bps?\\b|basis\\s+points?\\b|times\\b|` +
   `(?:U\\.S\\.\\s+dollars|dollars|euros|yuan|yen|USD|CAD|AUD|EUR|GBP|RMB|CNY|JPY|HKD)\\b|${MASS}|${COUNTED}|` +
-  '个百分点|倍|美元|港元|港币|澳元|欧元|日元|元|公吨|吨|公斤|千克|[大家名个座条项人位股户]';
+  '个百分点|个?基点|倍|美元|港元|港币|澳元|欧元|日元|元|公吨|吨|公斤|千克|[大家名个座条项人位股户]';
 
 const QUANTITY = new RegExp(
   `(?<sign>(?<![\\w.)%])-\\s?)?(?<open>\\()?` +
@@ -284,9 +289,9 @@ export function statedQuantities(statement: string): Quantity[] {
 
 /**
  * "(In thousands)", "in millions, except per share data", and the headings of a
- * report from outside the US: "$'000", "A$ million", "US$m", "单位：万元".
+ * report from outside the US: "$'000", "A$ million", "US$m", "'000", "单位：万元".
  */
-const TABLE_SCALE = /\bin\s+(thousands|millions|billions)\b|\$\s?(?:('000)s?|(million|m))\b|(?:单位\s*:\s*|\(\s*)(?:人民币)?(千|万|百万|亿)元/i;
+const TABLE_SCALE = /\bin\s+(thousands|millions|billions)\b|\$\s?(?:('000)s?|(million|m))\b|(?<![\w$])'(000)s?\b|(?:单位\s*:\s*|\(\s*)(?:人民币)?(千|万|百万|亿)元/i;
 
 /** Everything a quote could be cited for, spelled-out numbers included. */
 export function quotedQuantities(quote: string): Quantity[] {
@@ -296,7 +301,7 @@ export function quotedQuantities(quote: string): Quantity[] {
   if (!header) return plain;
   // What follows a header is a cell of its table, or may be: a per-share row is
   // not in thousands. So each figure is offered both ways.
-  const factor = header[2] ? SCALES.thousand! : SCALES[(header[1] ?? header[3] ?? header[4]!).toLowerCase().replace(/s$/, '')]!;
+  const factor = (header[2] ?? header[4]) ? SCALES.thousand! : SCALES[(header[1] ?? header[3] ?? header[5]!).toLowerCase().replace(/s$/, '')]!;
   const cells = read(text.slice(header.index + header[0].length))
     .filter((cell) => !cell.scaled && !cell.year && (cell.bare || cell.kind === 'money'))
     .map((cell) => ({

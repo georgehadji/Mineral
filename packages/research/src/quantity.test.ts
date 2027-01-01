@@ -76,3 +76,9 @@ describe('toTonnes', () => {
     for (const unit of ['ton', 'Mt', 'units', '', null]) expect(toTonnes(1, unit)).toBeNull();
   });
 });
+
+it('does not excuse a thousandfold error against a stored figure', () => {
+  const [stated] = statedQuantities('Revenue was $150,090 thousand.');
+  const [stored] = factQuantities('150090', 'USD', 'USD');
+  expect(supports(stated!, stored!)).toBe('no');
+});

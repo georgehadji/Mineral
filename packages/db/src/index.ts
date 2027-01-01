@@ -128,6 +128,7 @@ export {
   type AssumptionView,
   type ClaimDetail,
   type CompanyPage,
+  type CompanyListItem,
   type CompanySummary,
   type DocumentChunkView,
   type DocumentPage,

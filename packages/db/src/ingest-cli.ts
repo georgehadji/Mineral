@@ -8,6 +8,7 @@ import {
   EXTRACTOR_VERSION,
   companyFactsHistory,
   companyFactsUrl,
+  fetchCompanyFacts,
   fetchEdgar,
   htmlToText,
   parseSubmissions,
@@ -87,31 +88,39 @@ try {
   }
 
   await politePause();
-  const companyFacts = await fetchEdgar(companyFactsUrl(cik));
-  const factsDocument = await ingestDocument(pool, {
-    externalId: `companyfacts-CIK${cik}`,
-    canonicalUrl: companyFactsUrl(cik),
-    documentType: COMPANY_FACTS_DOCUMENT_TYPE,
-    title: `${company.legalName} XBRL company facts`,
-    content: companyFacts.body,
-    mimeType: companyFacts.contentType,
-    chunk: false,
-    subjectEntityId: company.companyId,
-  });
-  const candidates = companyFactsHistory(JSON.parse(companyFacts.body), { since });
-  const facts = await ingestXbrlFacts(pool, {
-    companyEntityId: company.companyId,
-    candidates,
-    fallbackDocumentVersionId: factsDocument.documentVersionId,
-  });
-  console.log(
-    `  companyfacts ${factsDocument.created ? `stored v${factsDocument.versionNo}` : 'already stored'}` +
-      `  ${candidates.length} observations since ${since}`,
-  );
-  console.log(
-    `  facts: ${facts.promoted} promoted ${facts.epistemicStatus}, ` +
-      `${facts.unchanged} unchanged, ${facts.superseded} superseded, ${facts.historical} earlier values`,
-  );
+  const companyFacts = await fetchCompanyFacts(cik);
+  if (!companyFacts) {
+    console.log('  companyfacts: the SEC has no reported figures for this company');
+    if (filings.length === 0) {
+      console.error(`nothing to ingest: no ${forms.join(', ')} on file with the SEC for ${company.legalName}`);
+      process.exitCode = 1;
+    }
+  } else {
+    const factsDocument = await ingestDocument(pool, {
+      externalId: `companyfacts-CIK${cik}`,
+      canonicalUrl: companyFactsUrl(cik),
+      documentType: COMPANY_FACTS_DOCUMENT_TYPE,
+      title: `${company.legalName} XBRL company facts`,
+      content: companyFacts.body,
+      mimeType: companyFacts.contentType,
+      chunk: false,
+      subjectEntityId: company.companyId,
+    });
+    const candidates = companyFactsHistory(JSON.parse(companyFacts.body), { since });
+    const facts = await ingestXbrlFacts(pool, {
+      companyEntityId: company.companyId,
+      candidates,
+      fallbackDocumentVersionId: factsDocument.documentVersionId,
+    });
+    console.log(
+      `  companyfacts ${factsDocument.created ? `stored v${factsDocument.versionNo}` : 'already stored'}` +
+        `  ${candidates.length} observations since ${since}`,
+    );
+    console.log(
+      `  facts: ${facts.promoted} promoted ${facts.epistemicStatus}, ` +
+        `${facts.unchanged} unchanged, ${facts.superseded} superseded, ${facts.historical} earlier values`,
+    );
+  }
 } finally {
   await pool.end();
 }

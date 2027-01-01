@@ -1,5 +1,5 @@
 import type { UUID } from '@mineral/domain';
-import { factQuantities, fold, quotedQuantities, statedQuantities, supports, type Quantity } from './quantity.ts';
+import { factQuantities, fold, isDistinctive, quotedQuantities, statedQuantities, supports, type Quantity } from './quantity.ts';
 
 /**
  * Deterministic verification (report J.7). Every rule here is a function of
@@ -103,13 +103,6 @@ export function quoteIsContained(quote: string, chunkText: string): boolean {
 function pass(type: CheckType, claimId: UUID, message: string): CheckResult {
   return { type, status: 'passed', severity: 'info', claimId, message, evidence: {} };
 }
-
-/**
- * Four significant digits. "34" turns up in most passages by accident;
- * 1,012,793 does not, so finding it says where the figure came from.
- */
-const isDistinctive = (quantity: Quantity): boolean =>
-  quantity.raw.replace(/[,.]/g, '').replace(/^0+|0+$/g, '').length >= 4;
 
 /**
  * Every number in a statement has to come from somewhere the claim cites. A

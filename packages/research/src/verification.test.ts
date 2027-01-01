@@ -124,6 +124,18 @@ describe('numbers against evidence', () => {
     );
   });
 
+  // Energy Fuels: the first row of a table in thousands reads "$ 150,090".
+  it('reads a dollar cell of a table whose header holds the scale', () => {
+    const cell = (statement: string, quote: string) =>
+      verifyClaims([claim({ statement, evidence: [{ ...claim().evidence[0]!, quote, chunkText: quote }] })]);
+    expect(cell('Contracted revenue is $150,090 thousand.', 'Total contracted $ 150,090 $ 98,400')).toMatchObject({
+      overall: 'warnings',
+      unsupported: [],
+    });
+    expect(cell('Contracted revenue is $150 million.', 'A fee of $150 is payable').unsupported).toHaveLength(1);
+    expect(cell('Contracted revenue is $150,090 thousand.', 'Contracted $150,090 million').unsupported).toHaveLength(1);
+  });
+
   it('does not let a short number rest on the rest of the passage', () => {
     const loose = claim({
       statement: 'The company has 12 facilities.',

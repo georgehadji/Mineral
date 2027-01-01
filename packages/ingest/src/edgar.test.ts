@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { companyFactsUrl, filingDocumentUrl, parseSubmissions, submissionsUrl } from './edgar.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { companyFactsUrl, fetchCompanyFacts, filingDocumentUrl, parseSubmissions, submissionsUrl } from './edgar.ts';
 
 const submissions = {
   cik: '1801368',
@@ -49,5 +49,22 @@ describe('parseSubmissions', () => {
 
   it('rejects a payload with no filings block', () => {
     expect(() => parseSubmissions({ cik: '1801368' })).toThrow(/no filings.recent/);
+  });
+});
+
+describe('fetchCompanyFacts', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const answer = (status: number) =>
+    vi.stubGlobal('fetch', async () => new Response('{}', { status }));
+
+  // Ucore has a CIK and files only notices, so EDGAR has no figures for it.
+  it('is null for a company that has never reported figures', async () => {
+    answer(404);
+    expect(await fetchCompanyFacts('0001495651', 'test')).toBeNull();
+  });
+
+  it('does not take a refusal for an absence', async () => {
+    answer(403);
+    await expect(fetchCompanyFacts('0001495651', 'test')).rejects.toThrow(/403/);
   });
 });

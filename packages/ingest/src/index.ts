@@ -6,6 +6,8 @@ export {
   companyFactsUrl,
   filingDocumentUrl,
   parseSubmissions,
+  EdgarHttpError,
+  fetchCompanyFacts,
   fetchEdgar,
   type FilingRef,
   type ParseSubmissionsOptions,

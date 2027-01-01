@@ -11,7 +11,7 @@ import { getDocumentProxy } from 'unpdf';
  * Kept out of the package index (import `@mineral/ingest/pdf`), so that the web
  * app does not carry a PDF reader it never uses.
  */
-export const PDF_EXTRACTOR_VERSION = 'pdf-2';
+export const PDF_EXTRACTOR_VERSION = 'pdf-3';
 
 /** One run of text, in page space: x to the right, y down. */
 export interface Glyphs {
@@ -236,9 +236,11 @@ const EDGE = 3;
 /**
  * A header or footer as it repeats: the same words round another page number.
  * Null for a line that holds a figure or says what the figures are in, which is
- * worth its place on every page: a statement without its currency is misread.
+ * worth its place on every page: a statement without its currency, or without
+ * the years over its columns, is misread.
  */
 const furnitureKey = (line: string): string | null =>
+  /^(?:20\d\d\s*){2,}$/.test(line) ||
   /[$%\u20ac\u00a3]|\d[.,]\d|'000|million|thousand|dollar|euros|sterling/i.test(line)
     ? null
     : (line.match(/\d+/g) ?? []).length > 2

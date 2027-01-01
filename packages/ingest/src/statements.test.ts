@@ -186,7 +186,8 @@ Purchase of plant and equipment (note 6) (600) (150)
 Cash flows used in investing activities (600) (150)
 Foreign exchange impact on cash (6) 1
 CASH, beginning of year 151 100
-CASH, end of year 3,345 151`;
+Cash reclassified to assets held for sale (note 5) — (30)
+CASH, end of year 3,345 121`;
     expect(values(text)).toMatchObject({
       'operating_cash_flow 2025': -1200,
       'capital_expenditure 2025': 600,

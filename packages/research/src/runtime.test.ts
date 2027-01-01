@@ -41,7 +41,7 @@ describe('citation handles', () => {
     upstream: {},
   };
 
-  const cited = async (chunk: string, quote: string) => {
+  const cited = async (chunk: string | number, quote: string) => {
     const answering = async () =>
       ModuleOutputSchema.parse({
         claims: [
@@ -63,6 +63,11 @@ describe('citation handles', () => {
 
   it('turns the handle the prompt showed into the real chunk id', async () => {
     expect(await cited('2', inChunk(2))).toBe(chunkId(2));
+  });
+
+  it('reads a handle a model wrote as a number', async () => {
+    expect(await cited(2, inChunk(2))).toBe(chunkId(2));
+    expect(claim({ evidence: [{ chunk_id: null }] }).claims[0]!.evidence[0]!.chunk_id).toBeNull();
   });
 
   it('leaves a real id alone, so an older stored answer still resolves', async () => {

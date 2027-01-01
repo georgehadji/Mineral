@@ -43,7 +43,7 @@ hermetic. They never read `DATABASE_URL`: they delete what they plant by
 company, and the companies are real members of the universe, so they refuse any
 database whose name does not end in `_test`. `pnpm test:db` rebuilds that
 database from the migrations and seeds.
-Verified locally: 417 tests with a database, and 99 Python tests.
+Verified locally: 422 tests with a database, and 99 Python tests.
 
 Configuration lives in `.env`, which Git ignores. Copy the example and fill
 in what you have:
@@ -281,8 +281,12 @@ can see what was checked rather than inferring it from silence.
 The rules only work together. A fabricated quote can perfectly well contain the
 fabricated number that cites it, so the number rule alone would pass it;
 containment is what anchors the quote to a document. A claim that fails a check
-at error or critical severity becomes `CONTRADICTED`, and the status event
-records which check did it.
+at error or critical severity is set aside, and the status event records which
+check did it. It becomes `CONTRADICTED` when another claim disagrees with it and
+`UNSUPPORTED` when the evidence it cites does not show what it says, which
+includes a real figure cited to the wrong passage. Neither is used further on. A
+figure the quote cut off but its own passage contains is only a warning.
+Verifying a run again corrects the labels an earlier pass gave.
 
 This repeats work the module runtime already does at write time, on purpose. A
 check that only runs on the way in cannot catch a row that arrived another way,

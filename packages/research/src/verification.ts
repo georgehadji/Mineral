@@ -105,6 +105,13 @@ function pass(type: CheckType, claimId: UUID, message: string): CheckResult {
 }
 
 /**
+ * Four significant digits. "34" turns up in most passages by accident;
+ * 1,012,793 does not, so finding it says where the figure came from.
+ */
+const isDistinctive = (quantity: Quantity): boolean =>
+  quantity.raw.replace(/[,.]/g, '').replace(/^0+|0+$/g, '').length >= 4;
+
+/**
  * Every number in a statement has to come from somewhere the claim cites. A
  * number the evidence does not contain was produced by the model, and a
  * produced number is the failure this whole system exists to prevent.
@@ -112,8 +119,13 @@ function pass(type: CheckType, claimId: UUID, message: string): CheckResult {
  * Two verdicts, because there are two questions. Is the figure in the evidence
  * at all is an error when the answer is no. Does the evidence show the unit it
  * was stated in is a warning: a quote clipped out of a table rarely does.
+ *
+ * A figure the quote leaves out but its own passage has was not invented: the
+ * quote was cut too short. That is a warning. A figure found only in a passage
+ * the claim does not cite is still an error, and the message says where the
+ * fault lies, because a wrong citation and a made-up number need different work.
  */
-function checkNumbers(claim: VerifiableClaim): CheckResult[] {
+function checkNumbers(claim: VerifiableClaim, elsewhere: () => Quantity[]): CheckResult[] {
   const { claimId } = claim;
   const cited: Quantity[] = claim.evidence.flatMap((ref) => [
     ...quotedQuantities(ref.quote ?? ''),
@@ -123,12 +135,28 @@ function checkNumbers(claim: VerifiableClaim): CheckResult[] {
   ]);
 
   const missing: string[] = [];
+  const clipped: string[] = [];
+  const uncited: string[] = [];
+  let passages: Quantity[] | undefined;
   const unshown: string[] = [];
   const stated = statedQuantities(claim.statement);
   for (const quantity of stated) {
     const best = cited.map((evidence) => supports(quantity, evidence));
     if (best.includes('supported')) continue;
-    (best.includes('unit_unshown') ? unshown : missing).push(quantity.raw.replace(/,/g, ''));
+    const figure = quantity.raw.replace(/,/g, '');
+    if (best.includes('unit_unshown')) {
+      unshown.push(figure);
+      continue;
+    }
+    const within = (found: Quantity[]) =>
+      isDistinctive(quantity) && found.some((other) => supports(quantity, other) !== 'no');
+    passages ??= claim.evidence.flatMap((ref) => (ref.chunkText === null ? [] : quotedQuantities(ref.chunkText)));
+    if (within(passages)) {
+      clipped.push(figure);
+      continue;
+    }
+    missing.push(figure);
+    if (within(elsewhere())) uncited.push(figure);
   }
 
   const units: CheckResult =
@@ -141,11 +169,24 @@ function checkNumbers(claim: VerifiableClaim): CheckResult[] {
           message: `the cited evidence has ${unshown.join(', ')} without the unit or scale the statement gives`,
           evidence: { unshown },
         }
-      : stated.length === missing.length
+      : stated.length === missing.length + clipped.length
         ? { type: 'unit_consistency', status: 'skipped', severity: 'info', claimId,
             message: 'no figure to compare units for', evidence: {} }
         : pass('unit_consistency', claimId, 'the units stated do not conflict with the evidence');
 
+  if (missing.length === 0 && clipped.length > 0) {
+    return [
+      {
+        type: 'number_vs_fact',
+        status: 'failed',
+        severity: 'warning',
+        claimId,
+        message: `the quote leaves out ${clipped.join(', ')}, which the passage it was taken from has`,
+        evidence: { clipped },
+      },
+      units,
+    ];
+  }
   if (missing.length === 0) {
     return [pass('number_vs_fact', claimId, 'every number in the statement is in the evidence'), units];
   }
@@ -155,8 +196,10 @@ function checkNumbers(claim: VerifiableClaim): CheckResult[] {
       status: 'failed',
       severity: 'error',
       claimId,
-      message: `statement contains ${missing.join(', ')}, which the cited evidence does not`,
-      evidence: { missing },
+      message:
+        `statement contains ${missing.join(', ')}, which the cited evidence does not` +
+        (uncited.length > 0 ? `; ${uncited.join(', ')} is in a passage this claim does not cite` : ''),
+      evidence: { missing, uncited, clipped },
     },
     units,
   ];
@@ -333,16 +376,28 @@ function checkContradictions(claims: VerifiableClaim[]): CheckResult[] {
 
 export interface VerificationVerdict {
   checks: CheckResult[];
-  /** Claims a failure makes untrustworthy, so their status has to change. */
+  /** Claims another claim of the same run disagrees with. */
   contradicted: UUID[];
+  /**
+   * Claims whose own evidence does not bear them out. Nothing disagrees with
+   * them, so calling them contradicted would report a dispute that is not there.
+   */
+  unsupported: UUID[];
   overall: 'passed' | 'warnings' | 'failed';
 }
 
-export function verifyClaims(claims: VerifiableClaim[]): VerificationVerdict {
+/**
+ * `snapshot` is the text of every passage the run could have cited. It never
+ * changes a verdict: it only lets a failed number check say that the figure is
+ * real and the citation is not.
+ */
+export function verifyClaims(claims: VerifiableClaim[], snapshot: readonly string[] = []): VerificationVerdict {
   const checks: CheckResult[] = [];
+  let figures: Quantity[] | undefined;
+  const elsewhere = () => (figures ??= snapshot.flatMap(quotedQuantities));
   for (const claim of claims) {
     checks.push(...checkQuotes(claim));
-    checks.push(...checkNumbers(claim));
+    checks.push(...checkNumbers(claim, elsewhere));
     checks.push(checkDates(claim));
     checks.push(checkTier(claim));
   }
@@ -350,10 +405,17 @@ export function verifyClaims(claims: VerifiableClaim[]): VerificationVerdict {
 
   const failed = checks.filter((check) => check.status === 'failed');
   const serious = failed.filter((check) => check.severity === 'error' || check.severity === 'critical');
+  // A claim that fails on its own evidence is unsupported whatever else is said
+  // about it: what disagrees with it is then disagreeing with nothing.
+  const unsupported = new Set(
+    serious.filter((check) => check.type !== 'contradiction').map((check) => check.claimId),
+  );
+  const disputed = new Set(serious.map((check) => check.claimId).filter((id) => !unsupported.has(id)));
 
   return {
     checks,
-    contradicted: [...new Set(serious.map((check) => check.claimId))],
+    contradicted: [...disputed],
+    unsupported: [...unsupported],
     overall: serious.length > 0 ? 'failed' : failed.length > 0 ? 'warnings' : 'passed',
   };
 }

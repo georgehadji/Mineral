@@ -55,6 +55,8 @@ interface VerificationCase {
   expect: string;
   claim?: CaseClaim;
   claims?: CaseClaim[];
+  /** Passages the run read beyond the ones the claim cites. */
+  snapshot?: string[];
 }
 
 interface VerificationDataset {
@@ -101,7 +103,14 @@ function toClaim(claim: CaseClaim, id: string, index: number): VerifiableClaim {
  * expected value and so is always a miss. A rule that has silently stopped
  * running has to score zero rather than disappear.
  */
-function verdictFor(claims: VerifiableClaim[], group: string): string {
+function verdictFor(claims: VerifiableClaim[], group: string, snapshot: readonly string[]): string {
+  // The label the whole pass gives the first claim, rather than one rule's view.
+  if (group === 'label') {
+    const verdict = verifyClaims(claims, snapshot);
+    const id = claims[0]!.claimId;
+    if (verdict.unsupported.includes(id)) return 'unsupported';
+    return verdict.contradicted.includes(id) ? 'contradicted' : 'kept';
+  }
   const checks = verifyClaims(claims).checks.filter((check) => check.type === group);
   if (checks.length === 0) return 'absent';
   if (checks.some((check) => check.status === 'failed')) return 'failed';
@@ -119,7 +128,7 @@ export function runVerification(path: string): SuiteResult {
       id: testCase.id,
       group: testCase.group,
       expected: testCase.expect,
-      actual: verdictFor(claims, testCase.group),
+      actual: verdictFor(claims, testCase.group, testCase.snapshot ?? []),
     };
   });
 

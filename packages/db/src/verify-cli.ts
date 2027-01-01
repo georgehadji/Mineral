@@ -42,7 +42,8 @@ try {
   }
   console.log(
     `\n${result.overall}  ${result.claimsChecked} claims  ${result.checks.length} checks  ` +
-      `${failures.length} failed  ${result.contradicted.length} marked CONTRADICTED` +
+      `${failures.length} failed  ${result.contradicted.length} marked CONTRADICTED  ` +
+      `${result.unsupported.length} marked UNSUPPORTED` +
       `\nrun ${result.runId}  verification ${result.verificationRunId}`,
   );
   if (result.overall === 'failed') process.exitCode = 1;

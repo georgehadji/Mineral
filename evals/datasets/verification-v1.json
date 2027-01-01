@@ -1,6 +1,6 @@
 {
   "dataset": "verification",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "target": "packages/research/src/verification.ts",
   "notes": [
     "Labelled cases for the deterministic verification rules. Each case names one",
@@ -779,6 +779,91 @@
           }
         ]
       }
+    },
+    {
+      "id": "label-figure-cut-off-by-the-quote",
+      "group": "label",
+      "expect": "kept",
+      "claim": {
+        "claimType": "business_fact",
+        "statement": "Convertible notes of $1,012,793 thousand are outstanding.",
+        "evidence": [
+          {
+            "quote": "Total debt outstanding was as follows",
+            "chunkText": "Total debt outstanding was as follows. Convertible notes 1,012,793 and other 4,120.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "label-figure-cited-to-the-wrong-passage",
+      "group": "label",
+      "expect": "unsupported",
+      "claim": {
+        "claimType": "business_fact",
+        "statement": "Convertible notes of $1,012,793 thousand are outstanding.",
+        "evidence": [
+          {
+            "quote": "Total debt outstanding was as follows",
+            "chunkText": "Total debt outstanding was as follows.",
+            "sourceTier": 1
+          }
+        ]
+      },
+      "snapshot": [
+        "Total debt outstanding was as follows. Convertible notes 1,012,793 and other 4,120."
+      ]
+    },
+    {
+      "id": "label-figure-in-no-passage",
+      "group": "label",
+      "expect": "unsupported",
+      "claim": {
+        "claimType": "business_fact",
+        "statement": "Convertible notes of $1,012,793 thousand are outstanding.",
+        "evidence": [
+          {
+            "quote": "Total debt outstanding was as follows",
+            "chunkText": "Total debt outstanding was as follows.",
+            "sourceTier": 1
+          }
+        ]
+      },
+      "snapshot": [
+        "Other notes 4,120."
+      ]
+    },
+    {
+      "id": "label-two-answers-that-disagree",
+      "group": "label",
+      "expect": "contradicted",
+      "claims": [
+        {
+          "claimType": "business_fact",
+          "statement": "The company produced 45,455 tons.",
+          "evidence": [
+            {
+              "quote": "produced 45,455 tons",
+              "chunkText": "It produced 45,455 tons.",
+              "sourceTier": 1
+            }
+          ],
+          "claimKey": "output"
+        },
+        {
+          "claimType": "business_fact",
+          "statement": "The company produced nothing.",
+          "evidence": [
+            {
+              "quote": "produced nothing",
+              "chunkText": "It produced nothing.",
+              "sourceTier": 1
+            }
+          ],
+          "claimKey": "output"
+        }
+      ]
     }
   ]
 }

@@ -781,7 +781,8 @@ const atRegisteredVersion = (code: string) => ({ code, version: MODULES_BY_CODE.
 export const CORE_RECIPE: Recipe = RecipeSchema.parse({
   id: 'company-core',
   // 1.1.0: modules read passages chosen for their topic, and dated figures.
-  version: '1.1.0',
+  // 1.2.0: modules read Chinese reports, and short Chinese quotes count.
+  version: '1.2.0',
   subject: 'company',
   depth: 'quick',
   preconditions: ['evidence_ingested'],
@@ -804,7 +805,7 @@ export const CORE_RECIPE: Recipe = RecipeSchema.parse({
  */
 export const DEEP_RECIPE: Recipe = RecipeSchema.parse({
   id: 'company-deep-research',
-  version: '1.1.0',
+  version: '1.2.0',
   subject: 'company',
   depth: 'standard',
   preconditions: ['evidence_ingested'],

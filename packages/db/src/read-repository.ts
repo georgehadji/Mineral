@@ -129,6 +129,8 @@ export interface ValuationInputView {
 export interface ValueCheckView {
   /** How much of the estimate lies beyond the years it projects. */
   laterYearsShare: number | null;
+  /** What was left each year after building costs, oldest first. Null with fewer than two years in a row. */
+  pastYears: { years: { periodEnd: string; value: number }[]; start: number; average: number } | null;
   /** Null until a person has typed a price in. */
   market: {
     price: number;
@@ -734,10 +736,12 @@ async function loadValuation(pool: Pool, calculationRunId: UUID | null): Promise
 
 async function loadValueCheck(pool: Pool, calculationRunId: UUID): Promise<ValueCheckView | null> {
   const { rows } = await pool.query<{
-    inputs: { price_per_share?: number; price_date?: string; price_source?: string; minority_interest?: number };
+    inputs: { price_per_share?: number; price_date?: string; price_source?: string; minority_interest?: number; base_cash_flow: number; year_ends?: string[] };
     outputs: { code: string; value: number }[];
+    yearly: number[] | null;
   }>(
-    `select vc.input_snapshot->'inputs' as inputs, vc.output->'outputs' as outputs
+    `select vc.input_snapshot->'inputs' as inputs, vc.output->'outputs' as outputs,
+            vc.output->'detail'->'yearly_free_cash_flow' as yearly
        from valuation.calculation_runs cr
        join valuation.calculation_runs vc on vc.scenario_id = cr.scenario_id and vc.method = 'value_check'
       where cr.id = $1
@@ -748,8 +752,14 @@ async function loadValueCheck(pool: Pool, calculationRunId: UUID): Promise<Value
   if (!check) return null;
   const found = (code: string) => check.outputs.find((output) => output.code === code)?.value ?? null;
   const { price_per_share: price, price_date: priceDate, price_source: source } = check.inputs;
+  const average = found('average_free_cash_flow');
+  const ends = check.inputs.year_ends;
   return {
     laterYearsShare: found('later_years_share'),
+    pastYears:
+      average !== null && ends && check.yearly?.length === ends.length
+        ? { years: check.yearly.map((value, i) => ({ periodEnd: ends[i]!, value })), start: check.inputs.base_cash_flow, average }
+        : null,
     market:
       price !== undefined && priceDate && source
         ? {

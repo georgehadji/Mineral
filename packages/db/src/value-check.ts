@@ -3,6 +3,7 @@ import type { UUID } from '@mineral/domain';
 import { CalcResponseSchema, type CalcOutput } from '@mineral/schemas';
 import type { CalcFn } from './calc-client.ts';
 import { recordCalculation } from './calc-repository.ts';
+import { fiscalYears, loadFigures, type FiscalYearView } from './overview-repository.ts';
 import { ensureValuationRange, type ValuationCase } from './valuation-range.ts';
 
 /**
@@ -41,6 +42,30 @@ const MARKET_KEYS = [
 
 const VALUATION_KEYS = ['base_cash_flow', 'growth_rates', 'discount_rate', 'terminal_growth'] as const;
 
+/**
+ * The years up to the one a valuation starts from, for the engine to average.
+ * They are the figures current now, not the run's: this is for the page, and an
+ * older report added later should lengthen it. A gap ends the record, because
+ * an average over years that are not in a row hides which one is missing.
+ */
+export function pastYears(years: readonly FiscalYearView[], lastEnd: string, currency: string) {
+  const row: { end: string; came: number; spent: number }[] = [];
+  let next: string | null = null;
+  for (const { periodStart, periodEnd, figures } of years.filter((year) => year.periodEnd <= lastEnd).reverse()) {
+    const { operating_cash_flow: came, capital_expenditure: spent } = figures;
+    if (!came || !spent || came.currency !== currency || spent.currency !== currency) break;
+    if (next === null ? periodEnd !== lastEnd : Date.parse(next) - Date.parse(periodEnd) > 15 * 86_400_000) break;
+    row.unshift({ end: periodEnd, came: came.value, spent: spent.value });
+    next = periodStart;
+  }
+  if (row.length < 2) return {};
+  return {
+    year_ends: row.map(({ end }) => end),
+    yearly_operating_cash_flow: row.map(({ came }) => came),
+    yearly_capital_expenditure: row.map(({ spent }) => spent),
+  };
+}
+
 export class ValueCheckError extends Error {
   override readonly name = 'ValueCheckError';
 }
@@ -57,8 +82,15 @@ export async function checkValue(
     scenario_id: string;
     currency: string;
     inputs: Record<string, unknown>;
+    year_end: string | null;
   }>(
     `select subject_id, research_run_id, scenario_id,
+            (select max(f.period_end)::text
+               from valuation.calculation_run_inputs i
+               join evidence.fact_versions fv on fv.id = i.fact_version_id
+               join evidence.facts f on f.id = fv.fact_id
+              where i.calculation_run_id = calculation_runs.id
+                and i.role in ('base_cash_flow', 'operating_cash_flow')) as year_end,
             input_snapshot->>'currency' as currency, input_snapshot->'inputs' as inputs
        from valuation.calculation_runs
       where id = $1 and method = 'dcf' and research_run_id is not null and scenario_id is not null`,
@@ -76,6 +108,10 @@ export async function checkValue(
   for (const { name, outputs } of params.cases ?? (await ensureValuationRange(pool, params))) {
     const value = outputs.find(({ code }) => code === 'dcf_enterprise_value')?.value;
     if (value !== undefined) inputs[`value_${name}`] = value;
+  }
+  if (base.year_end) {
+    const years = fiscalYears(await loadFigures(pool, base.subject_id));
+    Object.assign(inputs, pastYears(years, base.year_end, base.currency));
   }
   const market: Partial<Record<(typeof MARKET_KEYS)[number], unknown>> =
     params.market ?? (await lastMarket(pool, base.subject_id, base.currency)) ?? {};

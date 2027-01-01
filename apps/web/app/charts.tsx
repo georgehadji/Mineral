@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import type { FigureCode, FigureView, FiscalYearView } from '@mineral/db';
+import type { FigureView, FiscalYearView } from '@mineral/db';
 import { cash, yearLabel } from '../lib/plain';
 import { Table } from './ui';
 
@@ -13,7 +13,7 @@ import { Table } from './ui';
 
 export type Tone = 'violet' | 'ochre' | 'teal' | 'brick' | 'loss';
 export interface Series {
-  code: FigureCode;
+  code: keyof FiscalYearView['figures'];
   label: string;
   tone: Tone;
   /** The colour and the word for a value below zero, such as a loss. */

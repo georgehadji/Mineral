@@ -240,6 +240,30 @@ export function priceAgainstValue(
   };
 }
 
+/** Whether the year an estimate starts from was like the ones before it. */
+export function startingYear(
+  { years, start, average }: NonNullable<ValueCheckView['pastYears']>,
+  currency: string | null,
+): { title: string; detail: string } {
+  const title =
+    start > average
+      ? 'The starting year was above average'
+      : start < average
+        ? 'The starting year was below average'
+        : 'The starting year was an average one';
+  const over = `Over these ${years.length} years it ${average < 0 ? 'fell short by' : 'had'} ${cash(Math.abs(average), currency)} a year${average < 0 ? '' : ' left over'} on average.`;
+  const so =
+    average <= 0
+      ? ' Starting from that average, there would be no estimate at all.'
+      : start > average
+        ? ' Starting from that average, the estimate would be lower.'
+        : start < average
+          ? ' Starting from that average, the estimate would be higher.'
+          : '';
+  const few = years.length < 5 ? ` With only ${years.length} years on record, that says little about a normal year.` : '';
+  return { title, detail: over + so + few };
+}
+
 /** Whether the newest year with both figures spent more on building than the business brought in. */
 export function livesOnOutsideMoney(years: readonly FiscalYearView[]): string | null {
   const final = years.findLast((year) => year.figures.operating_cash_flow && year.figures.capital_expenditure);

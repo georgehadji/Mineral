@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FigureCode, FiscalYearView } from '@mineral/db';
-import { cash, fourQuestions, headline, livesOnOutsideMoney, priceAgainstValue, trustOf, yearLabel, yearPhrase } from './plain';
+import { cash, fourQuestions, headline, livesOnOutsideMoney, priceAgainstValue, startingYear, trustOf, yearLabel, yearPhrase } from './plain';
 
 const figure = (value: number) => ({ value, currency: 'USD', sourceDocumentVersionId: null });
 const figures = (values: Partial<Record<FigureCode, number>>) =>
@@ -35,6 +35,22 @@ describe('plain words', () => {
     expect(at(12.8, 5.7, 2.4)!.detail).toContain('2.4 times the highest');
     expect(at(null, 1.5, null)!.answer).toBe('Above the estimate');
     expect(at(null, null, null)).toBeNull();
+  });
+
+  it('says whether the year an estimate starts from was typical', () => {
+    const over = (...values: number[]) =>
+      startingYear(
+        {
+          years: values.map((value, i) => ({ periodEnd: `${2020 + i}-12-31`, value })),
+          start: values.at(-1)!,
+          average: values.reduce((sum, value) => sum + value, 0) / values.length,
+        },
+        'AUD',
+      );
+    expect(over(-300e6, 100e6).title).toBe('The starting year was above average');
+    expect(over(-300e6, 100e6).detail).toMatch(/fell short by 100M AUD.* no estimate at all\. With only 2 years/);
+    expect(over(300e6, 100e6).detail).toMatch(/had 200M AUD.* left over.* would be higher/);
+    expect(over(1e6, 1e6, 1e6, 1e6, 6e6).detail).toMatch(/would be lower\.$/);
   });
 
   it('names the year a company spent more than it brought in, and nothing when that is not known', () => {

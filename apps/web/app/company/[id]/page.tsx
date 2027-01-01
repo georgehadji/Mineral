@@ -20,6 +20,7 @@ import {
   priceAgainstValue,
   siteStatusWords,
   stageWords,
+  startingYear,
   TRUST,
   trustOf,
   verdictWords,
@@ -46,6 +47,9 @@ const PROFIT: Series[] = [
 const BUILDING: Series[] = [
   { code: 'operating_cash_flow', label: 'Cash from the business', tone: 'violet' },
   { code: 'capital_expenditure', label: 'Spent on building', tone: 'ochre' },
+];
+const LEFT_OVER: Series[] = [
+  { code: 'free_cash_flow', label: 'Left over', tone: 'violet', below: { tone: 'loss', label: 'Shortfall' } },
 ];
 const SAVINGS: Series[] = [
   { code: 'cash_and_equivalents', label: 'Cash', tone: 'teal' },
@@ -144,6 +148,8 @@ export default async function CompanyPage({
   const market = valuation?.check?.market ?? null;
   const against = market && priceAgainstValue(market);
   const assumedGrowth = assumptions.find(({ code, inScenario }) => code === 'growth_rate' && inScenario)?.value ?? null;
+  const past = valuation?.check?.pastYears ?? null;
+  const typical = past && startingYear(past, valuation!.currency);
   const shortYear = livesOnOutsideMoney(years);
   const reasons = GROUPS.map(([type, label, hint]) => ({
     label,
@@ -437,6 +443,29 @@ export default async function CompanyPage({
                 {pct(valuation.check.laterYearsShare)} of the middle figure comes from the years after the
                 ones it projects one by one. That part is the hardest to know.
               </p>
+            )}
+            {past && typical && (
+              <>
+                <h3 className="apart">Was the starting year a normal one?</h3>
+                <p className="lead">
+                  The estimate starts from one year: {yearPhrase(past.years.at(-1)!.periodEnd)}. {typical.detail}
+                </p>
+                <div className="charts">
+                  <ChartCard
+                    title={typical.title}
+                    meaning="Cash from day-to-day business, less what it spent on mines, plants and machines."
+                  >
+                    <YearColumns
+                      years={past.years.map(({ periodEnd, value }) => ({
+                        periodStart: periodEnd,
+                        periodEnd,
+                        figures: { free_cash_flow: { value, currency: valuation.currency, sourceDocumentVersionId: null } },
+                      }))}
+                      series={LEFT_OVER}
+                    />
+                  </ChartCard>
+                </div>
+              </>
             )}
             <h3 className="apart">Is the price below the value?</h3>
             {market ? (

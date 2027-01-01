@@ -49,6 +49,24 @@ describe('parseCompanyFacts', () => {
     expect(proxyFigures(json).map((p) => p.value)).toEqual([-86111]);
   });
 
+  it("closes MP's balance sheet with the preferred stock outside equity, and keeps investments apart from cash", () => {
+    const on = (val: number) => ({ units: { USD: [entry({ end: '2026-09-30', val, form: '10-Q' })] } });
+    const values = Object.fromEntries(
+      parseCompanyFacts(
+        facts({
+          Assets: on(3786487000),
+          Liabilities: on(1422777000),
+          StockholdersEquity: on(1950099000),
+          TemporaryEquityCarryingAmountAttributableToParent: on(413611000),
+          AvailableForSaleSecuritiesDebtSecuritiesCurrent: on(1077575000),
+          CashCashEquivalentsAndShortTermInvestments: on(1337911000),
+        }),
+      ).map((p) => [p.code, p.value]),
+    );
+    expect(values.total_liabilities! + values.stockholders_equity! + values.preferred_equity!).toBe(values.total_assets);
+    expect(values.short_term_investments).toBe(1077575000);
+  });
+
   it('follows capex to the concept a filer moved it to', () => {
     // Ramaco's shape: PP&E payments until early 2024, capital improvements after.
     const parsed = parseCompanyFacts(

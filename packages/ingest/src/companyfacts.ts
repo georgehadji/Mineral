@@ -49,6 +49,14 @@ export const XBRL_CONCEPTS: readonly XbrlConcept[] = [
   // totals. USA Rare Earth reports only this since its 2025 merger.
   c('StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest', 'total_equity', 'Total equity', 'instant'),
   c('CashAndCashEquivalentsAtCarryingValue', 'cash_and_equivalents', 'Cash and equivalents', 'instant'),
+  // What could be turned into cash within the year, cash itself excluded. MP
+  // tags only the available-for-sale line. Energy Fuels' 2026 line is under a
+  // concept of its own, which company facts leave out.
+  c('ShortTermInvestments', 'short_term_investments', 'Short-term investments', 'instant'),
+  c('MarketableSecuritiesCurrent', 'short_term_investments', 'Short-term investments', 'instant'),
+  c('AvailableForSaleSecuritiesDebtSecuritiesCurrent', 'short_term_investments', 'Short-term investments', 'instant'),
+  // Between liabilities and equity on the balance sheet, and in neither: MP's.
+  c('TemporaryEquityCarryingAmountAttributableToParent', 'preferred_equity', "Preferred stock outside shareholders' equity", 'instant'),
   c('InventoryNet', 'inventory', 'Inventory, net', 'instant'),
   c('LongTermDebtNoncurrent', 'long_term_debt', 'Long-term debt, noncurrent', 'instant'),
   // Debt, current portion included: what net debt subtracts cash from. MP and

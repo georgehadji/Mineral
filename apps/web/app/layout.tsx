@@ -4,11 +4,12 @@ import Link from 'next/link';
 import { signOut } from '../lib/actions';
 import { currentViewer } from '../lib/session';
 import { SubmitButton } from './controls';
+import { fonts } from './fonts';
 import { Nav } from './nav';
 import './globals.css';
 
 export const metadata = {
-  title: { default: 'Mineral', template: '%s · Mineral' },
+  title: { default: 'Mineral', template: '%s | Mineral' },
   description: 'The companies behind rare-earth magnets, explained in plain words from their filings.',
 };
 
@@ -17,8 +18,8 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#f6f7f9' },
-    { media: '(prefers-color-scheme: dark)', color: '#0f1115' },
+    { media: '(prefers-color-scheme: light)', color: '#e9e4f1' },
+    { media: '(prefers-color-scheme: dark)', color: '#211b2e' },
   ],
 };
 
@@ -32,7 +33,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   // Browser extensions such as LastPass add attributes to <html> before React
   // starts. This accepts them on this one element, not on anything inside it.
   return (
-    <html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning>
+    <html lang="en" className={fonts} data-scroll-behavior="smooth" suppressHydrationWarning>
       <body id="top">
         <a href="#main" className="skip">
           Skip to the content

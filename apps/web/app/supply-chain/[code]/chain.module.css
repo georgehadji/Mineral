@@ -1,116 +1,15 @@
-/* Colours come from the two metals: neodymium's salts are lilac, praseodymium's
-   are leek green. Lilac is the page and the main line, green is the ink and the
-   branch. Set on the body so that the header and footer stand on the same page. */
-body:has(.page) {
-  --bg: #e9e4f1;
-  --panel: #f7f5fa;
-  --line: #c8bfd9;
-  --edge: #7b6f92;
-  --text: #14281f;
-  --dim: #46574f;
-  --link: #55398f;
-  --hover: #ddd5ea;
-  --nd: #8a70bb;
-  --nd-pale: #cfc4e2;
-  --pr: #55802a;
-  --steel: #6f7a78;
-  --margin: clamp(20px, 5vw, 72px);
-}
-@media (prefers-color-scheme: dark) {
-  body:has(.page) {
-    --bg: #211b2e;
-    --panel: #2c243d;
-    --line: #443a5a;
-    --edge: #8f83a8;
-    --text: #ebe6f2;
-    --dim: #b6adc6;
-    --link: #c9b5f0;
-    --hover: #352c49;
-    --nd: #a78cd9;
-    --nd-pale: #453963;
-    --pr: #9dc160;
-    --steel: #94a09d;
-  }
-}
-body:has(.page) > main {
-  max-width: none;
-  padding: 0;
-}
-body:has(.page) > header,
-body:has(.page) > footer {
-  padding-left: max(var(--margin), calc((100% - 1320px) / 2));
-  padding-right: max(var(--margin), calc((100% - 1320px) / 2));
-}
+/* The chain: neodymium's lilac is the main line, praseodymium's green the branch. */
 
-.page {
-  --side: max(var(--margin), calc((100% - 1320px) / 2));
-  font-family: var(--sans), ui-sans-serif, system-ui, sans-serif;
-  font-size: 1.125rem;
-  line-height: 1.5;
-}
-.page h1,
-.page h2,
-.page h3 {
-  font-family: var(--slab), ui-serif, Georgia, serif;
-}
-.page p {
-  margin: 0;
-}
-
-/* --- the two powders --- */
-
-.hero {
-  display: grid;
-  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
-  column-gap: clamp(24px, 4vw, 64px);
-  padding-left: var(--side);
-}
-.title {
-  grid-column: 1 / -1;
-  padding: 16px var(--side) 40px 0;
-}
-.title h1 {
-  font-size: clamp(2.375rem, 5.9vw, 5.5rem);
+.symbol {
+  font-family: var(--slab);
   font-weight: 800;
-  line-height: 1.02;
-  letter-spacing: -0.025em;
-  max-width: 24ch;
-  margin: 8px 0 0;
-}
-.intro {
-  align-self: start;
-  display: grid;
-  gap: 16px;
-}
-.intro strong {
-  font-family: var(--slab), ui-serif, Georgia, serif;
-  font-weight: 800;
-}
-.picture {
-  margin: 0;
-}
-.picture > div {
-  position: relative;
-  container-type: inline-size;
-}
-.picture img {
-  display: block;
-  width: 100%;
-  height: auto;
-  max-height: 80vh;
-  object-fit: cover;
-}
-.picture figcaption {
-  font-size: 1rem;
-  color: var(--dim);
-  padding: 10px var(--side) 0 0;
 }
 /* Each symbol lies on its own pile, so it scales with the photograph. */
 .pr,
 .nd {
   position: absolute;
   transform: translate(-50%, -50%);
-  font-family: var(--slab), ui-serif, Georgia, serif;
+  font-family: var(--slab);
   font-weight: 800;
   line-height: 1;
   letter-spacing: -0.04em;
@@ -126,26 +25,6 @@ body:has(.page) > footer {
   top: 66%;
   font-size: 13cqw;
   color: #1b1030;
-}
-
-/* --- the line --- */
-
-.section {
-  padding: clamp(72px, 10vw, 136px) var(--side) 0;
-}
-.section h2 {
-  font-size: clamp(1.75rem, 3.4vw, 3rem);
-  font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
-  margin: 0 0 16px;
-  max-width: 22ch;
-}
-.lead {
-  max-width: 62ch;
-}
-.lead p + p {
-  margin-top: 12px;
 }
 
 .chain {
@@ -370,14 +249,6 @@ body:has(.page) > footer {
   font-weight: 600;
   margin: 0;
 }
-.output table {
-  font-size: 1rem;
-}
-.output th {
-  font-size: 1rem;
-  text-transform: none;
-  letter-spacing: 0;
-}
 .indexes {
   display: flex;
   flex-wrap: wrap;
@@ -392,24 +263,6 @@ body:has(.page) > footer {
   margin: 0;
   font-weight: 600;
 }
-.run {
-  font-size: 1rem;
-  color: var(--dim);
-}
-.page code {
-  font-size: 0.875em;
-  overflow-wrap: anywhere;
-}
-
-.credits {
-  margin: clamp(72px, 10vw, 136px) var(--side) 0;
-  font-size: 1rem;
-}
-.credits ul {
-  margin: 8px 0 0;
-  padding-left: 20px;
-}
-
 @media (max-width: 1100px) {
   .chain {
     grid-template-columns: 7rem 100px minmax(0, 5fr) minmax(0, 4fr);
@@ -421,22 +274,6 @@ body:has(.page) > footer {
   }
 }
 @media (max-width: 860px) {
-  .hero {
-    grid-template-columns: minmax(0, 1fr);
-    padding-left: 0;
-  }
-  .title {
-    padding: 8px var(--side) 28px;
-  }
-  .picture {
-    grid-row: 2;
-  }
-  .picture figcaption {
-    padding-left: var(--side);
-  }
-  .intro {
-    padding: 28px var(--side) 0;
-  }
   .chain {
     --spine: 22px;
     --out: 28px;

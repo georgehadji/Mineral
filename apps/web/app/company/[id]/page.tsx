@@ -25,9 +25,10 @@ import {
 } from '../../../lib/plain';
 import { ChartCard, Meter, Parts, Range, Rows, YearColumns, type Series } from '../../charts';
 import { picturesOf } from '../../../lib/pictures';
-import { Credits, LogoPlate, Photo } from '../../pictures';
+import { inThe, list } from '../../../lib/chain';
+import { Credits, LogoPlate, Opening, Photo } from '../../pictures';
 import { SubmitButton } from '../../controls';
-import { Confirm, Crumbs, Glossary, Refusal, Status, Table, Verdict } from '../../ui';
+import { Confirm, Crumbs, Facts, Glossary, Refusal, Status, Table, Verdict } from '../../ui';
 
 const GROUPS: [string, string, string][] = [
   ['DRIVER', 'What matters most', 'The things that will decide how well this company does.'],
@@ -36,20 +37,21 @@ const GROUPS: [string, string, string][] = [
   ['UNKNOWN', 'What nobody could tell us', 'Questions its filings leave open.'],
 ];
 
-const SALES: Series[] = [{ code: 'revenue', label: 'Sales', tone: 'blue' }];
+const SALES: Series[] = [{ code: 'revenue', label: 'Sales', tone: 'violet' }];
 const PROFIT: Series[] = [
-  { code: 'net_income', label: 'Profit', tone: 'blue', below: { tone: 'red', label: 'Loss' } },
+  { code: 'net_income', label: 'Profit', tone: 'violet', below: { tone: 'loss', label: 'Loss' } },
 ];
 const BUILDING: Series[] = [
-  { code: 'operating_cash_flow', label: 'Cash from the business', tone: 'blue' },
-  { code: 'capital_expenditure', label: 'Spent on building', tone: 'orange' },
+  { code: 'operating_cash_flow', label: 'Cash from the business', tone: 'violet' },
+  { code: 'capital_expenditure', label: 'Spent on building', tone: 'ochre' },
 ];
 const SAVINGS: Series[] = [
-  { code: 'cash_and_equivalents', label: 'Cash', tone: 'aqua' },
-  { code: 'total_debt', label: 'Debt', tone: 'yellow' },
+  { code: 'cash_and_equivalents', label: 'Cash', tone: 'teal' },
+  { code: 'total_debt', label: 'Debt', tone: 'brick' },
 ];
 
-const ICON = { good: '✓', bad: '✕', none: '?' } as const;
+/** The stored photograph of the metal step is of another rare earth, so this shows neodymium. */
+const photoFor = (stage: string) => (stage === 'metal' ? 'neodymium' : stage);
 
 /** Where a node's anchor leads. Every node has one; that is what makes it a
  *  thesis rather than an opinion (report G, and the J.8 anchoring check). */
@@ -170,6 +172,10 @@ export default async function CompanyPage({
     building: headline('building', years),
     cash: headline('cash', years),
   };
+  const traded = company.listings.map((l) => `${exchangeName(l.mic)} as ${l.ticker}`);
+  const sitePhotos = picturesOf(
+    stages.filter((stage) => facilities.some((site) => site.stageCode === stage.code)).map((stage) => photoFor(stage.code)),
+  );
   const sections = [
     answers.length > 0 && ['about', 'What it does'],
     ['chain', 'From mine to magnet'],
@@ -182,54 +188,52 @@ export default async function CompanyPage({
 
   return (
     <>
-      <Crumbs here={name} />
-      <div className="name">
+      <Opening
+        title={`${name} ${thesis ? verdictWords(thesis.verdict).says : 'has not been researched yet'}`}
+        crumbs={<Crumbs here={name} />}
+        beside={
+          thesis ? (
+            <>
+              <p className="summary">{thesis.summary}</p>
+              {conclusions.map((node) => (
+                <p key={node.nodeId} className="after">
+                  {node.statement} <Proof node={node} />
+                </p>
+              ))}
+              <p className="sub after">{verdictWords(thesis.verdict).meaning}</p>
+            </>
+          ) : (
+            <p className="summary">
+              {hasMoney
+                ? 'The charts below come straight from its official filings. Nobody has weighed up the good and the bad so far.'
+                : evidence.documents > 0
+                  ? 'Its filings are on record, but they gave us no yearly figures to draw.'
+                  : 'We have no filings for this company, so there are no figures to show. A company that does not report in the US needs its reports added as PDFs.'}
+            </p>
+          )
+        }
+      >
         <LogoPlate company={name} />
-        <h1>{name}</h1>
-      </div>
-      <p className="sub">
-        {[
-          country,
-          ...company.listings.map((l) => `traded on ${exchangeName(l.mic)} as ${l.ticker}`),
-        ]
-          .filter(Boolean)
-          .join(' · ') || company.legalName}
-      </p>
-
-      {thesis ? (
-        <section className="panel hero">
-          <div>
-            <p className="eyebrow">Our research says <span className="tag">written by AI</span></p>
-            <p className="verdict">{verdictWords(thesis.verdict).title}</p>
-            <p className="sub">{verdictWords(thesis.verdict).meaning}</p>
+        {/* The legal name stands in when neither a country nor an exchange is on record. */}
+        <p>
+          {country || traded.length > 0
+            ? [country && `Based in ${inThe(country)}`, traded.length > 0 && `traded on ${list(traded)}`]
+                .filter(Boolean)
+                .join(', ')
+                .replace(/^t/, 'T')
+            : company.legalName}
+          .
+        </p>
+        {thesis && (
+          <>
             <Meter value={thesis.confidence} label="How sure the research is of this:" />
             <p className="sub">
-              That is not the chance of the share price going up. Written{' '}
+              That is not the chance of the share price going up. An AI wrote this on{' '}
               {dateLabel(day(thesis.createdAt))}. Not investment advice.
             </p>
-          </div>
-          <div>
-            <p className="lead">{thesis.summary}</p>
-            {conclusions.map((node) => (
-              <p key={node.nodeId}>
-                {node.statement} <Proof node={node} />
-              </p>
-            ))}
-          </div>
-        </section>
-      ) : (
-        <div className="panel">
-          <p>
-            <strong>Not researched yet.</strong>{' '}
-            {hasMoney
-              ? 'The charts below come straight from its official filings. Nobody has weighed up the good and the bad so far.'
-              : evidence.documents > 0
-                ? 'Its filings are on record, but they gave us no yearly figures to draw.'
-                : 'We have no filings for this company, so there are no figures to show. A company that does not report in the US needs its reports added as PDFs.'}
-          </p>
-        </div>
-      )}
-
+          </>
+        )}
+      </Opening>
       <nav className="jump" aria-label="On this page">
         {sections.map(([anchor, label]) => (
           <a key={anchor} href={`#${anchor}`}>
@@ -241,16 +245,11 @@ export default async function CompanyPage({
       {hasMoney && (
         <section>
           <h2>Four quick questions</h2>
-          <div className="tiles">
+          <div className="questions">
             {fourQuestions(years, balance).map(({ question, tone, answer, detail }) => (
-              <div key={question} className="panel tile">
-                <p className="sub">{question}</p>
-                <p className="answer">
-                  <span className={`badge ${tone}`} aria-hidden="true">
-                    {ICON[tone]}
-                  </span>{' '}
-                  {answer}
-                </p>
+              <div key={question}>
+                <p>{question}</p>
+                <p className={`answer ${tone}`}>{answer}</p>
                 <p>{detail}</p>
               </div>
             ))}
@@ -259,65 +258,63 @@ export default async function CompanyPage({
       )}
 
       {answers.length > 0 && (
-        <section>
-          <h2 id="about">What it does</h2>
-          <p className="sub">Written by AI from the filings. Open a question to read its answer.</p>
-          {answers.map(({ question, list }, index) => (
-            <details key={question} className="panel ask" open={index < 2}>
-              <summary>{question}</summary>
-              <ul className="findings">
-                {list.map((finding) => (
-                  <Finding key={finding.claimId} finding={finding} />
-                ))}
-              </ul>
-            </details>
-          ))}
+        <section className="split">
+          <div>
+            <h2 id="about">What it does</h2>
+            <p className="lead">An AI wrote these from the filings. Open a question to read its answer.</p>
+          </div>
+          <div>
+            {answers.map(({ question, list: found }, index) => (
+              <details key={question} className="ask" open={index < 2}>
+                <summary>{question}</summary>
+                <ul className="findings">
+                  {found.map((finding) => (
+                    <Finding key={finding.claimId} finding={finding} />
+                  ))}
+                </ul>
+              </details>
+            ))}
+          </div>
         </section>
       )}
 
       <section>
         <h2 id="chain">From mine to magnet</h2>
-        <p className="sub">
+        <p className="lead">
           Rare earths pass through these steps before they end up in a car or a wind turbine.{' '}
           {facilities.length > 0
-            ? `The highlighted steps are where ${name} has a site.`
-            : `We have no record yet of where ${name} has a site.`}
+            ? `The large stops are where ${name} has a site.`
+            : `We have no record yet of where ${name} has a site.`}{' '}
+          <Link href="/supply-chain/ndpr_oxide">See every company along this chain</Link>
         </p>
-        <ol className="chain">
+        <ol className="stops">
           {stages.map((stage) => {
-            const [photo] = picturesOf([stage.code]);
             const sites = facilities.filter((site) => site.stageCode === stage.code);
+            const [photo] = sites.length > 0 ? picturesOf([photoFor(stage.code)]) : [];
             return (
-              <li key={stage.code} className={sites.length > 0 ? 'here' : ''}>
-                {photo && <Photo picture={photo} sizes="(max-width: 720px) 50vw, 200px" />}
+              <li key={stage.code} className={sites.length > 0 ? 'on' : ''}>
                 <h3>{stage.name}</h3>
                 <span className="sub">{stageWords(stage.code)}</span>
                 {sites.map((site) => (
                   <span key={site.facilityId} className="site">
-                    ● {site.name}
-                    <span className="sub">
-                      {[countryName(site.countryCode), siteStatusWords(site.status)].filter(Boolean).join(', ')}
-                    </span>
+                    <strong>{site.name}</strong>,{' '}
+                    {[countryName(site.countryCode), siteStatusWords(site.status)].filter(Boolean).join(', ')}
                   </span>
                 ))}
+                {photo && <Photo picture={photo} sizes="260px" />}
               </li>
             );
           })}
         </ol>
-        <p className="sub">
-          The metal shown is europium, and the alloy is a mix of rare earths without the iron and boron
-          of magnet alloy.
-        </p>
-        <Credits pictures={picturesOf(stages.map(({ code }) => code))} />
-        <p className="sub">
-          <Link href="/supply-chain/ndpr_oxide">See every company along this chain</Link>
-        </p>
+        {sitePhotos.length > 0 && (
+          <p className="sub after">The photographs show what each step looks like, not necessarily at this company or with this ore.</p>
+        )}
       </section>
 
       {hasMoney && (
         <section>
           <h2 id="money">Its money</h2>
-          <p className="sub">
+          <p className="lead">
             Every bar is a figure the company reported to the US stock market regulator. Point at a
             year, or tap it, for details.
             {thesis && years.length > 0 &&
@@ -351,10 +348,10 @@ export default async function CompanyPage({
               >
                 <Rows
                   rows={[
-                    { label: 'Owns', note: 'plants, land, cash, stock', tone: 'blue' as const, figure: owns },
-                    ...(owes ? [{ label: 'Owes', note: 'loans, bills, other duties', tone: 'orange' as const, figure: owes }] : []),
-                    ...(equity ? [{ label: "Shareholders' part", note: 'the owners’ share in its books', tone: 'aqua' as const, figure: equity }] : []),
-                    ...(preferred ? [{ label: 'Preferred shares', note: 'paid before ordinary shares', tone: 'yellow' as const, figure: preferred }] : []),
+                    { label: 'Owns', note: 'plants, land, cash, stock', tone: 'violet' as const, figure: owns },
+                    ...(owes ? [{ label: 'Owes', note: 'loans, bills, other duties', tone: 'ochre' as const, figure: owes }] : []),
+                    ...(equity ? [{ label: "Shareholders' part", note: 'the owners’ share in its books', tone: 'teal' as const, figure: equity }] : []),
+                    ...(preferred ? [{ label: 'Preferred shares', note: 'paid before ordinary shares', tone: 'brick' as const, figure: preferred }] : []),
                   ]}
                 />
                 {unexplained && (
@@ -372,84 +369,86 @@ export default async function CompanyPage({
       {reasons.length > 0 && (
         <section>
           <h2 id="reasons">For and against</h2>
-          <div className="reasons">
-            {reasons.map(({ label, hint, list }) => (
-              <div key={label}>
-                <h3>{label}</h3>
-                <p className="sub">{hint}</p>
-                {list.map((node) => (
-                  <div key={node.nodeId} className="panel reason">
-                    <p>{node.statement}</p>
-                    <div className="foot">
-                      <Meter value={node.confidence} label="How sure:" />
-                      <Proof node={node} />
-                    </div>
-                  </div>
-                ))}
+          <div className="after">
+            {reasons.map(({ label, hint, list: reasonsFound }) => (
+              <div key={label} className="split">
+                <div>
+                  <h3>{label}</h3>
+                  <p>{hint}</p>
+                </div>
+                <ul className="reasons">
+                  {reasonsFound.map((node) => (
+                    <li key={node.nodeId}>
+                      <p>{node.statement}</p>
+                      <div className="sub">
+                        {node.confidence !== null && <span>{pct(node.confidence)} sure</span>}
+                        <Proof node={node} />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
               </div>
             ))}
           </div>
         </section>
       )}
 
-      <h2 id="valuation">What it is worth</h2>
-      {valuation ? (
-        <>
-          <p className="sub">
-            An estimate, made by adding up the cash the company might bring in over the coming years.
-            It depends heavily on the guesses listed under &ldquo;Details for experts&rdquo;. It is not
-            today&rsquo;s share price, which Mineral does not track.
+      <section>
+        <h2 id="valuation">What it is worth</h2>
+        {valuation ? (
+          <>
+            <p className="lead">
+              An estimate, made by adding up the cash the company might bring in over the coming years.
+              It depends heavily on the guesses listed under &ldquo;Details for experts&rdquo;. It is not
+              today&rsquo;s share price, which Mineral does not track.
+            </p>
+            <div className="worth">
+              {valuation.outputs.map((output) => {
+                const show = (value: number) =>
+                  output.unit === valuation.currency
+                    ? cash(value, valuation.currency)
+                    : measure(value, output.unit, valuation.currency);
+                return (
+                  <div key={output.code}>
+                    <p>{outputWords(output.code, output.name)}</p>
+                    <p className="answer">{show(output.value)}</p>
+                    {output.scenarios > 1 && (
+                      <Range low={output.low} value={output.value} high={output.high} format={show} />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <p className="lead">
+            There is no estimate. Mineral makes one as part of its research, and only when a company had a
+            year in which the business brought in more cash than it spent on building. Without such a
+            year, any number would be a guess dressed up as a fact.
           </p>
-          <div className="tiles">
-            {valuation.outputs.map((output) => {
-              const show = (value: number) =>
-                output.unit === valuation.currency
-                  ? cash(value, valuation.currency)
-                  : measure(value, output.unit, valuation.currency);
-              return (
-                <div key={output.code} className="panel tile">
-                  <p className="sub">{outputWords(output.code, output.name)}</p>
-                  <p className="answer">{show(output.value)}</p>
-                  {output.scenarios > 1 && (
-                    <Range low={output.low} value={output.value} high={output.high} format={show} />
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </>
-      ) : (
-        <div className="panel">
-          <p>
-            <strong>No estimate.</strong>{' '}
-            {thesis ? 'This research came without one. ' : ''}
-            Mineral estimates a value as part of its research, and only when a company had a year in
-            which the business brought in more cash than it spent on building. Without one, any number
-            would be a guess dressed up as a fact.
-          </p>
-        </div>
-      )}
+        )}
+      </section>
 
       {thesis && (
         <section>
           <h2 id="proof">How solid is this</h2>
-          <div className="panel">
-            <p>
-              The research made {evidence.claims} statements about {name} and backed them with{' '}
-              {evidence.citations} references. This is how far each can be trusted.
-            </p>
-            <Parts parts={trust} />
-            <p className="sub">
-              Statements that failed a check are left out of &ldquo;What it does&rdquo;. Every label next
-              to a statement opens its source.
-            </p>
-          </div>
+          <p className="lead">
+            The research made {evidence.claims} statements about {name} and backed them with{' '}
+            {evidence.citations} references. This is how far each can be trusted.
+          </p>
+          <Parts parts={trust} />
+          <p className="sub after">
+            Statements that failed a check are left out of &ldquo;What it does&rdquo;. Every label next to
+            a statement opens its source.
+          </p>
         </section>
       )}
 
       <section>
         <h2 id="words">Words explained</h2>
-        <Glossary />
+        <div className="after">
+          <Glossary />
+        </div>
       </section>
 
       <details className="expert">
@@ -457,7 +456,7 @@ export default async function CompanyPage({
       {changed && (
         <>
           <h2>What changed since v{changed.previousVersionNo}</h2>
-          <div className="panel">
+          <div>
             {changed.verdictFrom !== changed.verdictTo && (
               <p>
                 Verdict <Verdict verdict={changed.verdictFrom} /> to{' '}
@@ -475,17 +474,19 @@ export default async function CompanyPage({
             {changed.nodes.length === 0 && changed.assumptions.length === 0 && (
               <p className="sub">The thesis restated itself without changing what it rests on.</p>
             )}
-            {changed.nodes.map((node) => (
-              <p key={`${node.change}-${node.nodeType}-${node.key}-${node.statement}`}>
-                <span className={`tag ${node.change === 'removed' ? 'bad' : 'warn'}`}>
-                  {node.change}
-                </span>{' '}
-                {node.nodeType.toLowerCase()} · {node.statement}
-                {node.previousStatement && node.change === 'restated' && (
-                  <span className="sub"> (was: {node.previousStatement})</span>
-                )}
-              </p>
-            ))}
+            <ul className="changes">
+              {changed.nodes.map((node) => (
+                <li key={`${node.change}-${node.nodeType}-${node.key}-${node.statement}`}>
+                  <span className={`tag ${node.change === 'removed' ? 'bad' : 'warn'}`}>
+                    {node.change === 'added' ? 'Added' : node.change === 'removed' ? 'Removed' : 'Reworded'}
+                  </span>{' '}
+                  {node.nodeType.toLowerCase()}: {node.statement}
+                  {node.previousStatement && node.change === 'restated' && (
+                    <span className="sub"> (was: {node.previousStatement})</span>
+                  )}
+                </li>
+              ))}
+            </ul>
           </div>
         </>
       )}
@@ -513,8 +514,8 @@ export default async function CompanyPage({
         <>
           <h2>How the value was worked out</h2>
           <p className="sub">
-            {valuation.method} · {valuation.engine} {valuation.engineVersion} · scenario{' '}
-            {valuation.scenarioName ?? '--'} · {stamp(valuation.calculatedAt)}
+            Method {valuation.method}, engine {valuation.engine} {valuation.engineVersion}, scenario{' '}
+            {valuation.scenarioName ?? 'not named'}, on {stamp(valuation.calculatedAt)}.
           </p>
           <Table label="Value estimate">
             <thead>
@@ -599,8 +600,8 @@ export default async function CompanyPage({
                 <td>
                   {assumption.code}
                   <div className="sub">
-                    v{assumption.versionNo} · proposed by {assumption.proposedBy}
-                    {assumption.approvedBy ? ` · approved by ${assumption.approvedBy}` : ''}
+                    Version {assumption.versionNo}, proposed by {assumption.proposedBy}
+                    {assumption.approvedBy ? `, approved by ${assumption.approvedBy}` : ''}
                   </div>
                 </td>
                 <td className="num">{ratio(assumption.value, assumption.unit)}</td>
@@ -630,28 +631,15 @@ export default async function CompanyPage({
       )}
 
       <h2>Evidence</h2>
-      <div className="panel counts">
-        <div>
-          <div className="n">{evidence.claims}</div>
-          <div className="k">claims in this run</div>
-        </div>
-        <div>
-          <div className="n">{evidence.citations}</div>
-          <div className="k">citations</div>
-        </div>
-        <div>
-          <div className="n">{evidence.documents}</div>
-          <div className="k">documents</div>
-        </div>
-        <div>
-          <div className="n">{evidence.chunks}</div>
-          <div className="k">chunks</div>
-        </div>
-        <div>
-          <div className="n">{evidence.promotedFacts}</div>
-          <div className="k">promoted facts</div>
-        </div>
-      </div>
+      <Facts
+        rows={[
+          ['Claims in this run', String(evidence.claims)],
+          ['Citations', String(evidence.citations)],
+          ['Documents', String(evidence.documents)],
+          ['Chunks', String(evidence.chunks)],
+          ['Promoted facts', String(evidence.promotedFacts)],
+        ]}
+      />
       {evidence.promotedFacts === 0 && (
         <p className="sub">
           No financial figures on record. They are read from the XBRL data a company files with the
@@ -661,14 +649,15 @@ export default async function CompanyPage({
       )}
       {evidence.claimsByStatus.length > 0 && (
         <p className="sub">
-          {evidence.claimsByStatus.map((row) => `${row.count} ${row.status}`).join(' · ')}
+          Claims by status: {evidence.claimsByStatus.map((row) => `${row.count} ${row.status.toLowerCase()}`).join(', ')}.
         </p>
       )}
 
       </details>
 
+      <section>
       <h2 id="runs">Research runs</h2>
-      <p className="sub">
+      <p className="lead">
         A run reads the filings on record and writes the research above from scratch.
       </p>
       <Refusal code={refused} />
@@ -683,12 +672,12 @@ export default async function CompanyPage({
           </form>
         </Confirm>
       ) : (
-        <p className="sub">
+        <p className="after">
           <Link href="/sign-in">Sign in</Link> to start a run. Reading needs no account; starting one
           spends money on model calls, so it does.
         </p>
       )}
-            <Table label="Research runs" wide>
+      <Table label="Research runs" wide>
         <thead>
           <tr>
             <th scope="col">Run</th>
@@ -721,6 +710,9 @@ export default async function CompanyPage({
           )}
         </tbody>
       </Table>
+      </section>
+
+      <Credits pictures={sitePhotos} />
     </>
   );
 }

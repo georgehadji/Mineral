@@ -62,6 +62,14 @@ export {
 } from './implementations.ts';
 export { statedQuantities, supports, toTonnes, type Quantity } from './quantity.ts';
 export {
+  REVIEW_SYSTEM,
+  ReviewSchema,
+  renderReview,
+  reviewBatches,
+  reviewChecks,
+  type Review,
+} from './review.ts';
+export {
   quoteIsContained,
   verifyClaims,
   type CheckResult,

@@ -47,9 +47,9 @@ describe('routing', () => {
     expect(TASK_TIERS.extraction).toBe('cheap');
     expect(TASK_TIERS.classification).toBe('cheap');
     expect(TASK_TIERS.synthesis).toBe('strong');
-    expect(TASK_TIERS.verification).toBe('strong');
+    expect(TASK_TIERS.verification).toBe('reviewer');
     expect(modelsFor('extraction')).toBe(ROUTING.cheap);
-    expect(modelsFor('verification')).toBe(ROUTING.strong);
+    expect(modelsFor('verification')).toEqual(['anthropic/claude-sonnet-5.6']);
     // OpenRouter slugs, namespaced by upstream provider.
     expect(ROUTING.cheap[0]).toBe('anthropic/claude-haiku-5.5');
     expect(ROUTING.strong[0]).toBe('anthropic/claude-opus-5.6');

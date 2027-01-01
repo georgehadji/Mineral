@@ -31,6 +31,30 @@ describe.skipIf(!url)('verification', () => {
   const CHUNK_TEXT =
     'Mountain Pass is the only operating rare earth mine in North America. ' + MARKER;
 
+  /** The reviewing model. It refuses the statements in `refused` and accepts the rest. */
+  const refused = new Set<string>();
+  let reviewCalls = 0;
+  const reviewer: Transport = async (_url, init) => {
+    reviewCalls += 1;
+    const request = JSON.parse(init.body) as { model: string; messages: { content: string }[] };
+    expect(request.model).toBe('anthropic/claude-sonnet-5.6');
+    const prompt = request.messages.map((m) => m.content).join('\n');
+    const reviews = [...prompt.matchAll(/^\[claim (\d+)\] \(\w+\) (.*)$/gm)].map(([, claim, statement]) => ({
+      claim,
+      verdict: refused.has(statement!) ? 'unsupported' : 'supported',
+      reason: refused.has(statement!) ? 'the passage describes a different mine' : 'the passage says so',
+    }));
+    const call = { type: 'function', function: { name: 'record_result', arguments: JSON.stringify({ reviews }) } };
+    return {
+      status: 200,
+      body: JSON.stringify({
+        choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [call] } }],
+        usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.0001 },
+      }),
+    };
+  };
+  const verify = () => verifyRun(pool, runId, { transport: reviewer, apiKey: 'test-key' });
+
   const honest: Transport = async (_url, init) => {
     const request = JSON.parse(init.body) as { messages: { content: string }[] };
     const prompt = request.messages.map((m) => m.content).join('\n');
@@ -197,7 +221,7 @@ describe.skipIf(!url)('verification', () => {
   });
 
   it('passes a run whose claims all quote their evidence', async () => {
-    const result = await verifyRun(pool, runId);
+    const result = await verify();
     expect(result.overall).toBe('passed');
     // One claim per LLM module, and CORE_RECIPE now runs eight of them.
     expect(result.claimsChecked).toBe(8);
@@ -218,7 +242,7 @@ describe.skipIf(!url)('verification', () => {
       `planted_${run}`,
     );
 
-    const result = await verifyRun(pool, runId);
+    const result = await verify();
     expect(result.overall).toBe('failed');
     expect(result.unsupported).toContain(planted);
 
@@ -260,6 +284,35 @@ describe.skipIf(!url)('verification', () => {
     expect(events.rows[0]!.reason).toMatch(/not in chunk|does not/);
   });
 
+  it('sets aside a claim the reviewing model refuses, and replays the answer', async () => {
+    const statement = 'Mountain Pass is the only operating rare earth mine in the world.';
+    refused.add(statement);
+    const planted = await plantClaim(
+      statement,
+      'Mountain Pass is the only operating rare earth mine in North America.',
+      `misread_${run}`,
+    );
+
+    const first = await verify();
+    expect(first.unsupported).toContain(planted);
+    const { rows } = await pool.query<{ reason: string; check_type: string; evidence: { model: string } }>(
+      `select e.reason, vc.check_type, vc.evidence
+         from research.claim_status_events e
+         join research.verification_checks vc on vc.id = e.verification_check_id
+        where e.claim_id = $1 order by e.seq desc limit 1`,
+      [planted],
+    );
+    expect(rows[0]).toMatchObject({
+      reason: 'the passage describes a different mine',
+      check_type: 'model_review',
+      evidence: { model: 'anthropic/claude-sonnet-5.6' },
+    });
+
+    const calls = reviewCalls;
+    expect((await verify()).unsupported).toEqual(first.unsupported);
+    expect(reviewCalls).toBe(calls);
+  });
+
   it('rejects a number the cited quote does not contain', async () => {
     const planted = await plantClaim(
       'The company produced 45,455 metric tons across 12 separate facilities.',
@@ -267,7 +320,7 @@ describe.skipIf(!url)('verification', () => {
       `uncited_number_${run}`,
     );
 
-    const result = await verifyRun(pool, runId);
+    const result = await verify();
     expect(result.unsupported).toContain(planted);
 
     const checks = await pool.query<{ check_type: string; message: string }>(
@@ -304,7 +357,7 @@ describe.skipIf(!url)('verification', () => {
     await mark(invented, 'verification');
     await mark(ruledOn, 'user');
 
-    await verifyRun(pool, runId);
+    await verify();
     expect(await statusOf(clipped)).toBe('DERIVED');
     expect(await statusOf(invented)).toBe('UNSUPPORTED');
     expect(await statusOf(ruledOn)).toBe('CONTRADICTED');
@@ -323,7 +376,7 @@ describe.skipIf(!url)('verification', () => {
       key,
     );
 
-    const result = await verifyRun(pool, runId);
+    const result = await verify();
     // Every claim now carries a contradiction check, so the flag is the failed
     // ones: a claim nobody else answers is checked and skipped, and claims that
     // agree are checked and passed.

@@ -54,7 +54,7 @@ export async function runPipeline(pool: Pool, input: PipelineInput): Promise<Pip
 export async function runStages(pool: Pool, runId: UUID, input: StageInput = {}): Promise<StageOutcome[]> {
   const step: Step = input.step ?? ((_name, fn) => fn());
   const work: Record<Stage, () => Promise<unknown>> = {
-    verify: () => verifyRun(pool, runId),
+    verify: () => verifyRun(pool, runId, input),
     facilities: () => promoteFacilities(pool, runId),
     decide: () => decide(pool, { ...input, runId }),
   };

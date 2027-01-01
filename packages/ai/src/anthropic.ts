@@ -25,6 +25,7 @@ interface DirectModel {
 const MODELS: Record<string, DirectModel> = {
   'anthropic/claude-opus-5.6': { id: 'claude-opus-5-6', input: 4, output: 20 },
   'anthropic/claude-opus-5': { id: 'claude-opus-5', input: 5, output: 25 },
+  'anthropic/claude-sonnet-5.6': { id: 'claude-sonnet-5-6', input: 2, output: 10 },
   'anthropic/claude-haiku-5.5': {
     id: 'claude-haiku-5-5',
     input: 0.1,

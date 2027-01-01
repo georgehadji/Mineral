@@ -10,7 +10,8 @@ import { latestRunFor, verifyRun } from './verification-repository.ts';
  *   pnpm verify "MP"                                    # latest completed run
  *   pnpm verify 7f1c...                                 # a specific run id
  *
- * Verification is deterministic, so running it twice gives the same verdict.
+ * The first pass over a run pays for the model that reads its claims. Later
+ * ones replay the stored answers, so running it twice gives the same verdict.
  * Each pass writes its own verification run: the history of what was checked
  * when is part of the record.
  */

@@ -167,8 +167,8 @@ runs with different assumptions both have to stay readable.
 
 Every model call goes through OpenRouter, is logged to `research.model_runs`,
 and has its response stored in `research.model_cache` under a hash of the
-request. Temperature is 0 and structured output comes from a forced tool call,
-not from parsing prose, so the same request has one answer. The key goes in
+request. Structured output comes from a tool call, not from parsing prose, and a
+repeated request is answered from the cache. The key goes in
 `.env`, and nothing else in the repo needs it:
 
 ```
@@ -187,9 +187,12 @@ response schema, temperature and token limit, so anything that could change
 the answer misses the cache, and nothing else does.
 
 Routing sends mechanical work to the cheap tier and judgement to the strong
-one: extraction and classification to `anthropic/claude-haiku-4.5`, synthesis
-and verification to `anthropic/claude-opus-5`. Change `ROUTING` in
-`packages/ai/src/gateway.ts` to move a tier, and
+one: extraction and classification to `anthropic/claude-haiku-5.5`, synthesis
+and verification to `anthropic/claude-opus-5.6`. When a model is down, rate
+limited or declines, OpenRouter tries the tier's `FALLBACKS` in order, and
+`research.model_runs` records the model that answered. Change `ROUTING` and
+`FALLBACKS` in `packages/ai/src/gateway.ts` to move a tier, with the price
+ceiling beside them, which the daily budget reserves from.
 `provider.require_parameters` keeps a request away from any upstream endpoint
 that would drop the tool definition and answer in prose instead.
 

@@ -17,6 +17,7 @@ export {
   prepareCall,
   sendCall,
   sha256,
+  FALLBACKS,
   NotChargedError,
   ROUTING,
   TASK_TIERS,

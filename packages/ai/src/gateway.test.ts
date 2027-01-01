@@ -5,6 +5,7 @@ import {
   parseCall,
   prepareCall,
   sendCall,
+  FALLBACKS,
   ROUTING,
   TASK_TIERS,
   type Transport,
@@ -43,12 +44,22 @@ describe('routing', () => {
     expect(modelFor('extraction')).toBe(ROUTING.cheap);
     expect(modelFor('verification')).toBe(ROUTING.strong);
     // OpenRouter slugs, namespaced by upstream provider.
-    expect(ROUTING.cheap).toBe('anthropic/claude-haiku-4.5');
-    expect(ROUTING.strong).toBe('anthropic/claude-opus-5');
+    expect(ROUTING.cheap).toBe('anthropic/claude-haiku-5.5');
+    expect(ROUTING.strong).toBe('anthropic/claude-opus-5.6');
   });
 
   it('lets a re-run pin the model the original used', () => {
-    expect(prepareCall({ ...request, model: 'some-older-model' }).model).toBe('some-older-model');
+    const pinned = prepareCall({ ...request, model: 'some-older-model' });
+    expect(pinned.model).toBe('some-older-model');
+    expect(JSON.parse(pinned.body)).not.toHaveProperty('models');
+  });
+
+  it('sends a routed call with its tier\'s fallbacks', () => {
+    expect(JSON.parse(prepareCall(request).body).models).toEqual([ROUTING.cheap, ...FALLBACKS.cheap]);
+    expect(JSON.parse(prepareCall({ ...request, task: 'synthesis' }).body).models).toEqual([
+      ROUTING.strong,
+      ...FALLBACKS.strong,
+    ]);
   });
 });
 

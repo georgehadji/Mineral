@@ -20,19 +20,30 @@ export type ModelTier = 'cheap' | 'strong';
 
 /** OpenRouter slugs, checked against its published model list. */
 export const ROUTING: Record<ModelTier, string> = {
-  cheap: 'anthropic/claude-haiku-4.5',
-  strong: 'anthropic/claude-opus-5',
+  cheap: 'anthropic/claude-haiku-5.5',
+  strong: 'anthropic/claude-opus-5.6',
 };
 
 /**
- * The most a routed model charges, in dollars per million tokens, taken from
- * OpenRouter's dearest regional endpoint (December 2026). Used only to reserve
- * budget before a call; what is recorded is always what the provider reports.
- * A model that is not listed is assumed to be the dearest one here.
+ * Who answers when a tier's model is down, rate limited or declines, in order.
+ * OpenRouter does the switching inside the one request. Each is from another
+ * maker, so one provider's outage does not take the whole tier with it.
+ */
+export const FALLBACKS: Record<ModelTier, readonly string[]> = {
+  cheap: ['openai/gpt-6-luna-pro', 'mistralai/mistral-5-flash'],
+  strong: ['openai/gpt-6.2-sol', 'google/gemini-4-neon'],
+};
+
+/**
+ * The most a tier can charge, in dollars per million tokens: the dearest of its
+ * model and FALLBACKS at any prompt length (Haiku 5.5 costs five times more past
+ * 100K tokens), plus 10% for regional endpoints (OpenRouter, January 2027).
+ * Used only to reserve budget before a call; what is recorded is always what
+ * the provider reports. A model that is not listed is assumed to be the strong one.
  */
 const PRICE_CEILING: Record<string, { input: number; output: number }> = {
-  [ROUTING.cheap]: { input: 1.1, output: 5.5 },
-  [ROUTING.strong]: { input: 5.5, output: 27.5 },
+  [ROUTING.cheap]: { input: 0.55, output: 2.75 },
+  [ROUTING.strong]: { input: 4.4, output: 22 },
 };
 
 /** An upper estimate of one call: a token is never taken to exceed 3 bytes. */
@@ -94,7 +105,7 @@ export interface ModelRequest<T> {
   schema: ZodType<T, ZodTypeDef, unknown>;
   toolName?: string;
   maxTokens?: number;
-  /** Pins the model instead of routing, so a re-run can use the original. */
+  /** Pins the model instead of routing, so a re-run can use the original. No fallbacks. */
   model?: string;
 }
 
@@ -121,6 +132,7 @@ export function prepareCall<T>(request: ModelRequest<T>): PreparedCall<T> {
   const maxTokens = request.maxTokens ?? DEFAULT_MAX_TOKENS;
   const body = buildRequestBody({
     model,
+    fallbacks: request.model ? [] : FALLBACKS[TASK_TIERS[request.task]],
     system: request.system,
     user: request.user,
     toolName,
@@ -206,6 +218,8 @@ export async function sendCall(
 
 export interface ModelOutcome<T> {
   value: T;
+  /** The model that answered, which a fallback makes differ from the one asked. */
+  model: string | null;
   responseHash: string;
   inputTokens: number;
   outputTokens: number;
@@ -219,6 +233,7 @@ export function parseCall<T>(call: PreparedCall<T>, responseBody: string): Model
   const result = parseResponseBody(responseBody, call.toolName);
   return {
     value: call.schema.parse(result.value),
+    model: result.model,
     responseHash: sha256(responseBody),
     inputTokens: result.inputTokens,
     outputTokens: result.outputTokens,

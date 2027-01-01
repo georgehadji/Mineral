@@ -110,6 +110,7 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
       return logModelRun(client, {
         input,
         call,
+        model: outcome.model,
         status: cached ? 'cached' : 'completed',
         inputTokens: outcome.inputTokens,
         outputTokens: outcome.outputTokens,
@@ -141,6 +142,7 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
     await logModelRun(pool, {
       input,
       call,
+      model: usage?.model ?? null,
       status: 'failed',
       inputTokens: usage?.inputTokens ?? null,
       outputTokens: usage?.outputTokens ?? null,
@@ -212,6 +214,8 @@ async function writeCache<T>(
 interface LogInput<T> {
   input: CallModelInput<T>;
   call: PreparedCall<T>;
+  /** The model that answered; the one asked for when nobody said. */
+  model: string | null;
   status: 'completed' | 'cached' | 'failed';
   inputTokens: number | null;
   outputTokens: number | null;
@@ -233,7 +237,7 @@ async function logModelRun<T>(client: PoolClient | Pool, log: LogInput<T>): Prom
       log.input.researchRunId ?? null,
       log.input.moduleRunId ?? null,
       log.call.provider,
-      log.call.model,
+      log.model ?? log.call.model,
       log.input.promptVersionId ?? null,
       log.call.temperature,
       log.inputTokens,

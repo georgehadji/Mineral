@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildRequestBody, parseResponseBody, requestHeaders } from './openrouter.ts';
+import { buildRequestBody, parseResponseBody, requestHeaders, usageOf } from './openrouter.ts';
 
 const call = {
-  model: 'anthropic/claude-haiku-4.5',
+  model: 'anthropic/claude-haiku-5.5',
+  fallbacks: [],
   system: 'You read filings.',
   user: 'What was revenue?',
   toolName: 'record_result',
@@ -26,14 +27,29 @@ const toolReply = JSON.stringify({
 });
 
 describe('the openrouter adapter', () => {
-  it('forces the tool call rather than hoping for structured prose', () => {
+  it('asks for the tool by name without forcing it, which Opus 5.6 refuses', () => {
     const body = JSON.parse(buildRequestBody(call));
-    expect(body.tool_choice).toEqual({ type: 'function', function: { name: 'record_result' } });
+    expect(body.tool_choice).toBe('auto');
+    expect(body.messages[0].content).toContain('You read filings.');
+    expect(body.messages[0].content).toContain('calling record_result exactly once');
     expect(body.tools[0].function.parameters).toEqual(call.schema);
     expect(body.temperature).toBe(0);
     expect(JSON.parse(buildRequestBody({ ...call, temperature: null }))).not.toHaveProperty(
       'temperature',
     );
+  });
+
+  it('lists the fallbacks after the model, and nothing when there are none', () => {
+    const body = JSON.parse(buildRequestBody({ ...call, fallbacks: ['b/two', 'c/three'] }));
+    expect(body.models).toEqual([call.model, 'b/two', 'c/three']);
+    expect(JSON.parse(buildRequestBody(call))).not.toHaveProperty('models');
+  });
+
+  it('says which model answered', () => {
+    const body = JSON.stringify({ ...JSON.parse(toolReply), model: 'b/two' });
+    expect(parseResponseBody(body, 'record_result').model).toBe('b/two');
+    expect(usageOf(body).model).toBe('b/two');
+    expect(parseResponseBody(toolReply, 'record_result').model).toBeNull();
   });
 
   it('refuses an upstream endpoint that would drop the tool definition', () => {

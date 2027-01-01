@@ -13,11 +13,13 @@ import type { JsonSchema } from './json-schema.ts';
 export const OPENROUTER_PROVIDER = 'openrouter';
 export const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 
-/** Structured output comes from a forced tool call, not from parsing prose. */
+/** Structured output comes from a tool call, not from parsing prose. */
 const TOOL_DESCRIPTION = 'Record the answer in exactly this structure.';
 
 export interface OpenRouterCall {
   model: string;
+  /** Tried in order when `model` returns an error. */
+  fallbacks: readonly string[];
   system: string;
   user: string;
   toolName: string;
@@ -38,14 +40,18 @@ export interface OpenRouterCall {
  *
  * require_parameters keeps the request away from any upstream endpoint that
  * would silently drop the tool definition and answer in prose instead.
+ *
+ * The tool is asked for in the system prompt, not forced: Opus 5.6 rejects a
+ * forced tool_choice with a 400. An answer in prose still fails the parse.
  */
 export function buildRequestBody(call: OpenRouterCall): string {
   return JSON.stringify({
     model: call.model,
+    ...(call.fallbacks.length === 0 ? {} : { models: [call.model, ...call.fallbacks] }),
     max_tokens: call.maxTokens,
     ...(call.temperature === null ? {} : { temperature: call.temperature }),
     messages: [
-      { role: 'system', content: call.system },
+      { role: 'system', content: `${call.system}\n\nAnswer by calling ${call.toolName} exactly once, and write nothing else.` },
       { role: 'user', content: call.user },
     ],
     tools: [
@@ -54,7 +60,7 @@ export function buildRequestBody(call: OpenRouterCall): string {
         function: { name: call.toolName, description: TOOL_DESCRIPTION, parameters: call.schema },
       },
     ],
-    tool_choice: { type: 'function', function: { name: call.toolName } },
+    tool_choice: 'auto',
     provider: { require_parameters: true },
   });
 }
@@ -73,6 +79,8 @@ export function requestHeaders(apiKey: string, siteUrl = process.env.OPENROUTER_
 export interface ProviderResult {
   /** The tool arguments, still unvalidated: the schema parse happens above. */
   value: unknown;
+  /** The model that answered, null when the response does not say. */
+  model: string | null;
   inputTokens: number;
   outputTokens: number;
   /** What the call actually cost, as reported by the provider. */
@@ -86,12 +94,14 @@ interface ToolCall {
 }
 
 interface OpenRouterResponse {
+  model?: string;
   error?: { code?: number | string; message?: string };
   choices?: { finish_reason?: string | null; message?: { tool_calls?: ToolCall[] } }[];
   usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
 }
 
 export interface ProviderUsage {
+  model: string | null;
   inputTokens: number | null;
   outputTokens: number | null;
   costUsd: number | null;
@@ -102,11 +112,12 @@ export interface ProviderUsage {
  * unusable answer was still paid for, and the log has to say so.
  */
 export function usageOf(body: string): ProviderUsage {
-  const none = { inputTokens: null, outputTokens: null, costUsd: null };
+  const none = { model: null, inputTokens: null, outputTokens: null, costUsd: null };
   try {
-    const usage = (JSON.parse(body) as OpenRouterResponse).usage;
-    if (!usage) return none;
+    const { model = null, usage } = JSON.parse(body) as OpenRouterResponse;
+    if (!usage) return { ...none, model };
     return {
+      model,
       inputTokens: usage.prompt_tokens ?? null,
       outputTokens: usage.completion_tokens ?? null,
       costUsd: typeof usage.cost === 'number' ? usage.cost : null,
@@ -139,6 +150,7 @@ export function parseResponseBody(body: string, toolName: string): ProviderResul
 
   return {
     value,
+    model: response.model ?? null,
     inputTokens: response.usage?.prompt_tokens ?? 0,
     outputTokens: response.usage?.completion_tokens ?? 0,
     costUsd: typeof response.usage?.cost === 'number' ? response.usage.cost : null,

@@ -601,6 +601,9 @@ footer a {
   gap: 36px 32px;
   margin: 32px 0 0;
 }
+.worth + .sub {
+  margin-top: 24px;
+}
 .answer {
   font-family: var(--slab);
   font-size: var(--title);

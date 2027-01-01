@@ -14,6 +14,7 @@ import {
   type ValuationDrift,
   type ValuationMove,
 } from '@mineral/monitoring';
+import { RANGE_SCENARIOS } from './valuation-range.ts';
 import { utcDay } from './visible.ts';
 
 /**
@@ -346,10 +347,12 @@ async function loadValuationDrift(pool: Pool, companyId: UUID, thesis: ThesisSta
   const newest = await pool.query<RunOutputRow>(
     `select cr.id, cr.method, cr.calculated_at::text, cr.output->'outputs' as outputs
        from valuation.calculation_runs cr
+       left join valuation.scenarios s on s.id = cr.scenario_id
       where cr.subject_id = $1 and cr.status = 'completed' and cr.method = $2
+        and coalesce(s.name, '') <> all($3::text[])
       order by cr.calculated_at desc, cr.id
       limit 1`,
-    [companyId, before.method],
+    [companyId, before.method, RANGE_SCENARIOS],
   );
   const after = newest.rows[0];
   if (!after || after.id === before.id) return null;

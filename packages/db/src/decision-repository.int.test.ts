@@ -121,6 +121,8 @@ describe.skipIf(!url)('the decision layer', () => {
    */
   function stub(options: {
     assumptions?: Record<string, number>;
+    /** How far either side of its value each rate may be. */
+    spread?: number;
     thesis?: (context: { claimKey: string; approved: string[]; hasValuation: boolean }) => unknown;
   }): Transport {
     const proposed = options.assumptions ?? GOOD_ASSUMPTIONS;
@@ -168,8 +170,8 @@ describe.skipIf(!url)('the decision layer', () => {
           name: assumptionCode.replace(/_/g, ' '),
           value,
           unit: ASSUMPTION_BANDS[assumptionCode]?.unit ?? null,
-          min_value: null,
-          max_value: null,
+          min_value: options.spread ? value * (1 - options.spread) : null,
+          max_value: options.spread ? value * (1 + options.spread) : null,
           rationale: 'Read off the disclosed debt terms.',
           source_claim_key: `${assumptionCode}_basis_${run}`,
         })),
@@ -517,6 +519,44 @@ describe.skipIf(!url)('the decision layer', () => {
       [firstRunId],
     );
     expect(Number(rows[0]!.count)).toBe(2);
+  });
+
+  it('bounds the valuation with the worse and the better end of every rate, as no fact of its own', async () => {
+    const transport = stub({ spread: 0.2 });
+    const sent: Record<string, unknown>[] = [];
+    const watched: CalcFn = (method, inputs, currency) => {
+      if (method === 'dcf') sent.push(inputs);
+      return calc(method, inputs, currency);
+    };
+    const runId = await research('2026-08-09', transport);
+    const result = await decide(pool, { runId, calc: watched, transport, apiKey: 'test-key' });
+
+    const [base, low, high] = sent as { discount_rate: number; growth_rates: number[]; terminal_growth: number }[];
+    expect(sent).toHaveLength(3);
+    expect(low!.discount_rate).toBeCloseTo(base!.discount_rate * 1.2);
+    expect(low!.growth_rates[0]).toBeCloseTo(base!.growth_rates[0]! * 0.8);
+    expect(high!.discount_rate).toBeCloseTo(base!.discount_rate * 0.8);
+    expect(high!.terminal_growth).toBeCloseTo(base!.terminal_growth * 1.2);
+    expect(high!.growth_rates).toHaveLength(base!.growth_rates.length);
+
+    const runs = async () =>
+      (
+        await pool.query<{ name: string; facts: number }>(
+          `select s.name,
+                  (select count(*)::int from evidence.fact_derivations d where d.calculation_run_id = cr.id) as facts
+             from valuation.calculation_runs cr join valuation.scenarios s on s.id = cr.scenario_id
+            where cr.research_run_id = $1 order by s.name`,
+          [runId],
+        )
+      ).rows;
+    const stored = await runs();
+    expect(stored.map(({ name }) => name)).toEqual(['base', 'high', 'low']);
+    expect(stored.filter(({ name }) => name !== 'base').every(({ facts }) => facts === 0)).toBe(true);
+
+    // Asking again adds no case that is already there.
+    await decide(pool, { runId, calc: watched, transport, apiKey: 'test-key' });
+    expect(await runs()).toEqual(stored);
+    expect(result.calculationRunId).not.toBeNull();
   });
 
   it('refuses an out-of-band assumption and writes the thesis without a valuation', async () => {

@@ -419,6 +419,13 @@ export default async function CompanyPage({
                 );
               })}
             </div>
+            {ranged && (
+              <p className="sub">
+                The lowest case puts every one of those guesses at the worse end of what the research
+                found reasonable, and the highest case puts each at the better end. The wider the gap,
+                the less the middle figure means.
+              </p>
+            )}
           </>
         ) : (
           <p className="lead">

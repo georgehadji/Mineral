@@ -15,6 +15,7 @@ import { inTransaction } from './client.ts';
 import { callModel } from './model-repository.ts';
 import { analyticsUrl, httpCalc, type CalcFn } from './calc-client.ts';
 import { recordCalculation } from './calc-repository.ts';
+import { ensureValuationRange, type ValuationCase } from './valuation-range.ts';
 import { ensureModuleDefinitions, registerPrompt, type Step } from './research-repository.ts';
 
 /**
@@ -85,7 +86,7 @@ export interface DecideResult {
 
 const inlineStep: Step = (_name, fn) => fn();
 
-const SYNTHESIS_PROMPT_VERSION = '1.0.0';
+const SYNTHESIS_PROMPT_VERSION = '1.1.0';
 
 /** Reported figures the valuation draws on, and nothing it calculated earlier. */
 const VALUATION_FACT_CODES = [
@@ -550,6 +551,10 @@ const SYNTHESIS_SYSTEM =
   'why there is no valuation: that absence is worth saying, on a CONCLUSION node, but a node ' +
   'claiming to rest on a valuation that does not exist is rejected like any other dangling ' +
   'reference.\n' +
+  'An enterprise value is what the whole business is worth before its debt is paid and without its ' +
+  'spare cash. Never set it against book equity, a share price or a market value of the shares: ' +
+  'those are about the owners alone. Where a lowest and a highest case are listed, a statement ' +
+  'about the value gives both, because the gap between them is the finding.\n' +
   'Include at least one CONCLUSION node and connect the graph with edges. Say ' +
   'insufficient_evidence when the findings do not support a direction: that is a real verdict ' +
   'here, not a failure.';
@@ -575,7 +580,7 @@ function renderAssumptions(approved: readonly ProposalRow[]): string {
     .join('\n');
 }
 
-function renderValuation(outcome: ValuationOutcome): string {
+function renderValuation(outcome: ValuationOutcome, cases: readonly ValuationCase[]): string {
   if (!outcome.response) {
     return `No valuation was produced: ${outcome.skipped}. No node may set from_valuation.`;
   }
@@ -583,7 +588,13 @@ function renderValuation(outcome: ValuationOutcome): string {
     `Method ${outcome.response.method}, engine ${outcome.response.engine} ` +
     `${outcome.response.engine_version}, currency ${outcome.response.currency}\n` +
     outcome.response.outputs
-      .map((output) => `- ${output.name}: ${output.value} ${output.unit}`)
+      .map((output) => {
+        const ends = cases.map(({ name, outputs }) => {
+          const end = outputs.find((other) => other.code === output.code);
+          return end ? `, ${name === 'low' ? 'lowest' : 'highest'} case ${end.value}` : '';
+        });
+        return `- ${output.name}: ${output.value} ${output.unit}${ends.join('')}`;
+      })
       .join('\n')
   );
 }
@@ -673,14 +684,24 @@ export async function decide(pool: Pool, input: DecideInput): Promise<DecideResu
 
   const run = await loadRun(pool, input.runId);
 
-  const existing = await pool.query<{ id: string; version_no: number; verdict: string; confidence: string | null }>(
-    `select id, version_no, verdict, confidence::text
+  const existing = await pool.query<{
+    id: string;
+    version_no: number;
+    verdict: string;
+    confidence: string | null;
+    calculation_run_id: string | null;
+  }>(
+    `select id, version_no, verdict, confidence::text, calculation_run_id
        from research.thesis_versions where research_run_id = $1
       order by version_no desc limit 1`,
     [input.runId],
   );
   if (existing.rows[0] && !input.again) {
     const thesis = existing.rows[0];
+    // A valuation from before ranges existed gets one; it asks no model anything.
+    if (thesis.calculation_run_id) {
+      await ensureValuationRange(pool, { calculationRunId: thesis.calculation_run_id, calc });
+    }
     const counts = await pool.query<{ nodes: string; edges: string }>(
       `select (select count(*) from research.thesis_nodes where thesis_version_id = $1)::text as nodes,
               (select count(*) from research.thesis_edges e
@@ -735,6 +756,11 @@ export async function decide(pool: Pool, input: DecideInput): Promise<DecideResu
       )
     : { calculationRunId: null, response: null, skipped: 'policy approved no assumptions' };
 
+  const { calculationRunId } = valuation;
+  const cases = calculationRunId
+    ? await step('valuation-range', () => ensureValuationRange(pool, { calculationRunId, calc }))
+    : [];
+
   const findings = await loadFindings(pool, input.runId);
   // Report I.23 again, one layer up: a thesis written over nothing evidenced is
   // the same laundering as a run over no evidence, with more authority on it.
@@ -762,7 +788,7 @@ export async function decide(pool: Pool, input: DecideInput): Promise<DecideResu
         `, as of ${run.asOfDate}\n\n` +
         `Findings:\n${renderFindings(findings)}\n\n` +
         `Approved assumptions:\n${renderAssumptions(approved)}\n\n` +
-        `Valuation:\n${renderValuation(valuation)}`,
+        `Valuation:\n${renderValuation(valuation, cases)}`,
       schema: ThesisOutputSchema,
       researchRunId: input.runId,
       promptVersionId,

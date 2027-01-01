@@ -25,6 +25,10 @@ describe('reading quantities', () => {
     ['revenue in 2024, 2023 and fiscal 2024-25', []],
     ['from 2024 to 5 million tons', [[5_000_000, 'mass', 'ton', 'unstated']]],
     ['on June 30, in Q3, per the 10-K', []],
+    ['Kiln 2 is idle, Phase 3 is next, and Customer 1 left', []],
+    ['the plant 5 million dollars over budget', [[5_000_000, 'money', '$', 'unstated']]],
+    ['Stage 2 costs $30 million', [[30_000_000, 'money', '$', 'unstated']]],
+    ['Customer 1 at 33%', [[33, 'percent', null, 'unstated']]],
   ])('%s', (text, expected) => {
     expect(brief(text)).toEqual(expected);
   });
@@ -61,6 +65,15 @@ describe('comparing quantities', () => {
     const [stated] = statedQuantities('Revenue was US$5 million');
     expect(supports(stated!, factQuantities('5000000', 'CAD', 'CAD')[0]!)).toBe('no');
     expect(supports(stated!, factQuantities('5000000', 'USD', 'USD')[0]!)).toBe('supported');
+  });
+});
+
+describe('a row that can go either way', () => {
+  const row = '$ million (Loss)/profit before tax (43.2) 104.0';
+  it('takes its direction from the brackets, not from the last word of its label', () => {
+    expect(holds('a pre-tax loss of $43.2 million', row)).toBe(true);
+    expect(holds('a pre-tax loss of $43.2 million', 'profit/(loss) before tax, $ million (43.2)')).toBe(true);
+    expect(holds('a pre-tax loss of $43.2 million', 'a profit of $43.2 million')).toBe(false);
   });
 });
 

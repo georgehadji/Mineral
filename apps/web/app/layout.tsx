@@ -16,8 +16,10 @@ export const dynamic = 'force-dynamic';
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const viewer = await currentViewer();
+  // Browser extensions such as LastPass add attributes to <html> before React
+  // starts. This accepts them on this one element, not on anything inside it.
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <body>
         <header className="top">
           <Link href="/" className="brand">

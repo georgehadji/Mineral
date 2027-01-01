@@ -119,9 +119,9 @@ const LIST = new Intl.ListFormat('en', { type: 'conjunction' });
 export const list = (words: readonly string[]): string => LIST.format(words);
 
 const COUNTRIES = new Intl.DisplayNames(['en'], { type: 'region' });
-/** "in the United States" */
-export function inCountry(code: string | null): string {
-  if (!code) return '';
-  const name = COUNTRIES.of(code) ?? code;
-  return ` in ${/^United|lands$/.test(name) ? 'the ' : ''}${name}`;
-}
+/** "the United States", but "Australia" */
+export const inThe = (country: string): string => `${/^United|lands$/.test(country) ? 'the ' : ''}${country}`;
+
+/** " in the United States" */
+export const inCountry = (code: string | null): string =>
+  code ? ` in ${inThe(COUNTRIES.of(code) ?? code)}` : '';

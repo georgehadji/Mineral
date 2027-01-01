@@ -11,7 +11,7 @@ import { Table } from './ui';
  * with the filing each was read from.
  */
 
-export type Tone = 'blue' | 'orange' | 'aqua' | 'yellow' | 'red';
+export type Tone = 'violet' | 'ochre' | 'teal' | 'brick' | 'loss';
 export interface Series {
   code: FigureCode;
   label: string;
@@ -157,7 +157,7 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
       )}
       <details className="numbers">
         <summary>Show the numbers and their filings</summary>
-                  <Table label={`${series.map((one) => one.label).join(' and ')} by financial year`}>
+        <Table label={`${series.map((one) => one.label).join(' and ')} by financial year`}>
             <thead>
               <tr>
                 <th scope="col">Financial year</th>

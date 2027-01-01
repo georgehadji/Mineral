@@ -8,7 +8,7 @@ import { retryRun } from '../../../lib/actions';
 import { currentViewer } from '../../../lib/session';
 import { dateLabel, moduleWords } from '../../../lib/plain';
 import { KeepFresh, SubmitButton } from '../../controls';
-import { Confirm, Crumbs, failureText, Refusal, Status, Table } from '../../ui';
+import { Confirm, Crumbs, Facts, failureText, Refusal, Status, Table } from '../../ui';
 
 export const metadata: Metadata = { title: 'Research run' };
 
@@ -21,10 +21,10 @@ const STOPPED = new Set(['failed', 'interrupted']);
 
 /** Where one step stands, in a word and a colour. */
 function stepWords(status: string): { tone: string; word: string } {
-  if (status === 'running') return { tone: 'now', word: 'Working on it' };
-  if (status === 'waiting' || status === 'queued') return { tone: '', word: 'Not started' };
-  if (STOPPED.has(status)) return { tone: 'bad', word: '✕ Stopped' };
-  return status === 'completed' ? { tone: 'done', word: '✓ Done' } : { tone: '', word: status };
+  if (status === 'running') return { tone: 'on', word: 'Working on it' };
+  if (status === 'waiting' || status === 'queued') return { tone: 'ahead', word: 'Not started' };
+  if (STOPPED.has(status)) return { tone: 'bad', word: 'Stopped' };
+  return status === 'completed' ? { tone: '', word: 'Done' } : { tone: 'ahead', word: status };
 }
 
 export default async function RunPage({
@@ -59,7 +59,7 @@ export default async function RunPage({
       status: run.stages.find(({ stage }) => stage === code)?.status ?? 'waiting',
     })),
   ].map(({ name, status }) => ({ name, ...stepWords(status) }));
-  const now = steps.find(({ tone }) => tone === 'now');
+  const now = steps.find(({ tone }) => tone === 'on');
   const reading = run.modules.find(({ status }) => status === 'running');
 
   return (
@@ -74,49 +74,43 @@ export default async function RunPage({
           </noscript>
         </>
       )}
-      <Crumbs trail={[[`/company/${run.companyId}`, 'The company']]} here="Research run" />
-      <h1>Research run</h1>
-      {/* One sentence, replaced whole, so a screen reader hears each change once. */}
-      <p role="status" aria-atomic="true" className="lead">
-        {running
-          ? `Working on it${now ? `: ${now.name.toLowerCase()}` : ''}${
-              now === steps[0] && reading ? `, now on "${moduleWords(reading.code)}"` : ''
-            }. This page updates itself.`
-          : stopped
-            ? 'The research stopped before it was finished.'
-            : due
-              ? 'One step is done and the next is about to start.'
-              : run.stages.length > 0
-                ? 'The research is finished.'
-                : 'The filings are read. The later steps have not run yet.'}
-      </p>
-      <ol className="steps">
+      <section className="opening">
+        <div className="title">
+          <Crumbs trail={[[`/company/${run.companyId}`, 'The company']]} here="Research run" />
+          {/* One sentence, replaced whole, so a screen reader hears each change once. */}
+          <h1>
+            <span role="status" aria-atomic="true">
+              {running
+                ? 'The research is under way'
+                : stopped
+                  ? 'The research stopped before it was finished'
+                  : due
+                    ? 'The next step is about to start'
+                    : run.stages.length > 0
+                      ? 'The research is finished'
+                      : 'The filings are read, and the later steps have not run'}
+            </span>
+          </h1>
+          {(running || due) && (
+            <p className="lead after">
+              {now === steps[0] && reading ? `It is now on the question “${moduleWords(reading.code)}” ` : ''}
+              This page updates itself.
+            </p>
+          )}
+        </div>
+      </section>
+      <ol className="stops first">
         {steps.map(({ name, tone, word }) => (
-          <li key={name} className={tone} aria-current={tone === 'now' ? 'step' : undefined}>
-            {name}
+          <li key={name} className={tone} aria-current={tone === 'on' ? 'step' : undefined}>
+            <h2>{name}</h2>
             <span className="sub">{word}</span>
           </li>
         ))}
       </ol>
-      <p className="sub">
-        Run {run.runId.slice(0, 8)} · <Status status={run.status} /> · as of {dateLabel(run.asOfDate)} · {run.depthMode} ·{' '}
-        {run.claims} claim{run.claims === 1 ? '' : 's'}
-      </p>
-      <p className="sub">
-        Requested {stamp(run.requestedAt)}
-        {run.startedAt ? ` · started ${stamp(run.startedAt)}` : ''}
-        {run.completedAt ? ` · finished ${stamp(run.completedAt)}` : ''}
-      </p>
-      {run.undated.documents + run.undated.facts > 0 && (
-        <p className="sub">
-          Left out because their date is unknown: {run.undated.documents} documents and{' '}
-          {run.undated.facts} figures.
-        </p>
-      )}
 
       {run.thesisVersionId && (
-        <p>
-          <Link href={`/company/${run.companyId}`}>Read what the research found</Link>
+        <p className="after actions">
+          <Link className="press" href={`/company/${run.companyId}`}>Read what the research found</Link>
         </p>
       )}
 
@@ -139,7 +133,7 @@ export default async function RunPage({
       )}
 
       {run.stages.length > 0 && (
-        <>
+        <section className="split">
           <h2>After the research</h2>
           <Table label="Steps after the research" wide>
             <thead>
@@ -166,12 +160,13 @@ export default async function RunPage({
               ))}
             </tbody>
           </Table>
-        </>
+        </section>
       )}
 
-      <h2>What it reads for</h2>
+      <section className="split">
+      <h2>The questions it asks</h2>
       {run.modules.length === 0 ? (
-        <p className="sub">
+        <p className="lead">
           {running
             ? 'Nothing has started yet. The first question appears here within a few seconds.'
             : 'It stopped before the first question.'}
@@ -200,6 +195,28 @@ export default async function RunPage({
         </tbody>
       </Table>
       )}
+      </section>
+
+      <details className="expert">
+        <summary>Details for experts</summary>
+        <Facts
+          rows={[
+            ['Run', <code key="run">{run.runId.slice(0, 8)}</code>],
+            ['Status', <Status key="status" status={run.status} />],
+            ['As of', dateLabel(run.asOfDate)],
+            ['Depth', run.depthMode],
+            ['Statements', String(run.claims)],
+            ['Asked for', stamp(run.requestedAt)],
+            ['Started', run.startedAt && stamp(run.startedAt)],
+            ['Finished', run.completedAt && stamp(run.completedAt)],
+            [
+              'Left out, date unknown',
+              run.undated.documents + run.undated.facts > 0 &&
+                `${run.undated.documents} documents and ${run.undated.facts} figures`,
+            ],
+          ]}
+        />
+      </details>
     </>
   );
 }

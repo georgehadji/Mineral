@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import Image from 'next/image';
 import { logoOf, picturesOf } from '../lib/pictures';
 
@@ -17,46 +18,70 @@ export function Photo({ picture, sizes }: { picture: Shown; sizes: string }) {
   );
 }
 
-/** Who took the photographs on this page. The licences ask for exactly this. */
-export function Credits({ pictures }: { pictures: readonly Shown[] }) {
+/** How a page opens: what it is about in one sentence, and the thing itself. */
+export function Opening({
+  title,
+  crumbs,
+  picture,
+  caption,
+  marks,
+  beside,
+  children,
+}: {
+  title: string;
+  crumbs?: ReactNode;
+  picture?: Shown;
+  caption?: string;
+  /** Set on top of the photograph. */
+  marks?: ReactNode;
+  /** What stands where the photograph would. */
+  beside?: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <p className="sub credits">
-      Photos, resized and cropped:{' '}
-      {pictures.map(({ name, author, license, licenseUrl, source }, index) => (
-        <span key={name}>
-          {index > 0 && ' · '}
-          <a href={source}>{name.replace(/-/g, ' ')}</a> by {author}{' '}
-          <span className="whole">
-            (<a href={licenseUrl}>{license}</a>)
-          </span>
-        </span>
-      ))}
-    </p>
+    <section className={`opening${picture ? ' pictured' : ''}`}>
+      <div className="title">
+        {crumbs}
+        <h1>{title}</h1>
+      </div>
+      <div className="intro">{children}</div>
+      {beside && <div>{beside}</div>}
+      {picture && (
+        <figure className="picture">
+          <div>
+            <Image
+              src={picture.file}
+              alt={picture.alt}
+              width={picture.width}
+              height={picture.height}
+              sizes="(max-width: 860px) 100vw, 68vw"
+              preload
+            />
+            {marks}
+          </div>
+          <figcaption>{caption ?? picture.caption}</figcaption>
+        </figure>
+      )}
+    </section>
   );
 }
 
-/** Photographs side by side, each with what it shows. */
-export function Gallery({ pictures, notes }: { pictures: readonly Shown[]; notes?: Record<string, string> }) {
+/** Who took the photographs on this page. The licences ask for exactly this. */
+export function Credits({ pictures }: { pictures: readonly Shown[] }) {
+  if (pictures.length === 0) return null;
   return (
-    <>
-      <div className="gallery">
+    <details className="credits">
+      <summary>Photo credits</summary>
+      <p>The photographs are resized, and some are cropped.</p>
+      <ul>
         {pictures.map((picture) => (
-          <figure key={picture.name}>
-            <Photo picture={picture} sizes="(max-width: 720px) 50vw, 240px" />
-            <figcaption>
-              {notes?.[picture.name] ? (
-                <>
-                  <strong>{picture.caption}</strong> {notes[picture.name]}
-                </>
-              ) : (
-                picture.caption
-              )}
-            </figcaption>
-          </figure>
+          <li key={picture.name}>
+            <a href={picture.source}>{picture.caption}</a>, by {picture.author} (
+            <a href={picture.licenseUrl}>{picture.license}</a>)
+          </li>
         ))}
-      </div>
-      <Credits pictures={pictures} />
-    </>
+      </ul>
+    </details>
   );
 }
 

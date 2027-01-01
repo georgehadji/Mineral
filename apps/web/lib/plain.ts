@@ -206,14 +206,18 @@ export function headline(chart: 'sales' | 'profit' | 'building' | 'cash', years:
 const wording = <T>(map: Record<string, T>, code: string, other: T): T =>
   Object.hasOwn(map, code) ? map[code]! : other;
 
-const VERDICTS: Record<string, { title: string; meaning: string }> = {
-  bullish: { title: 'Looks promising', meaning: 'The research found more going for this company than against it. Investors call this "bullish".' },
-  bearish: { title: 'Looks weak', meaning: 'The research found more going against this company than for it. Investors call this "bearish".' },
-  neutral: { title: 'Could go either way', meaning: 'The good and the bad roughly balance out. Investors call this "neutral".' },
-  insufficient_evidence: { title: 'Not enough evidence', meaning: 'The filings on record do not say enough to reach a view.' },
+const VERDICTS: Record<string, { title: string; says: string; meaning: string }> = {
+  bullish: { title: 'Looks promising', says: 'looks promising', meaning: 'The research found more going for this company than against it. Investors call this "bullish".' },
+  bearish: { title: 'Looks weak', says: 'looks weak', meaning: 'The research found more going against this company than for it. Investors call this "bearish".' },
+  neutral: { title: 'Could go either way', says: 'could go either way', meaning: 'The good and the bad roughly balance out. Investors call this "neutral".' },
+  insufficient_evidence: { title: 'Not enough evidence', says: 'does not show enough to judge', meaning: 'The filings on record do not say enough to reach a view.' },
 };
 export const verdictWords = (verdict: string) =>
-  wording(VERDICTS, verdict, { title: verdict.replace(/_/g, ' '), meaning: '' });
+  wording(VERDICTS, verdict, {
+    title: verdict.replace(/_/g, ' '),
+    says: `is rated ${verdict.replace(/_/g, ' ')}`,
+    meaning: '',
+  });
 
 const STAGES: Record<string, string> = {
   mining: 'Dig the ore out of the ground',
@@ -271,6 +275,17 @@ export const TRUST = [
 ] as const;
 export const trustOf = (status: string) =>
   TRUST.find((group) => (group.statuses as readonly string[]).includes(status)) ?? TRUST[3];
+
+const CHECKS: Record<string, string> = {
+  quote_containment: 'The quote is in the filing',
+  number_vs_fact: 'The numbers match the source',
+  unit_consistency: 'The units match',
+  date_consistency: 'The dates match',
+  source_tier: 'The source is strong enough',
+  contradiction: 'Nothing else in the research contradicts it',
+  model_review: 'A second AI agrees with it',
+};
+export const checkWords = (code: string) => wording(CHECKS, code, code.replace(/_/g, ' '));
 
 const EXCHANGES: Record<string, string> = {
   XNYS: 'New York Stock Exchange',

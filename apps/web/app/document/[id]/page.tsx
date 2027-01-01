@@ -4,7 +4,7 @@ import { documentPage } from '@mineral/db';
 import { pool } from '../../../lib/pool';
 import { isUuid, bytes, count, day, stamp } from '../../../lib/format';
 import { dateLabel } from '../../../lib/plain';
-import { Crumbs, Tier } from '../../ui';
+import { Crumbs, Facts, Tier } from '../../ui';
 
 export const metadata: Metadata = { title: 'Filing' };
 
@@ -26,57 +26,86 @@ export default async function DocumentVersionPage({
   const filing = await documentPage(pool, id);
   if (!filing) notFound();
 
+  const cited = filing.chunks.find((chunk) => chunk.chunkId === citedChunkId);
+
   return (
     <>
-      <Crumbs
-        trail={claim && isUuid(claim) ? [[`/claim/${claim}`, 'The statement it backs']] : []}
-        here="Filing"
-      />
-      <h1>{filing.title}</h1>
-      <p className="sub">
-        {filing.documentType} · {filing.sourceName} <Tier tier={filing.sourceTier} />
-        {filing.publisher ? ` · ${filing.publisher}` : ''}
-        {filing.externalId ? ` · ${filing.externalId}` : ''}
-      </p>
-      <p className="sub">
-        Version {filing.versionNo} · filed{' '}
-        {filing.publishedAt ? dateLabel(day(filing.publishedAt)) : 'on an unknown date'} · captured{' '}
-        {stamp(filing.capturedAt)} · {bytes(filing.byteSize)} · {count(filing.rawTextLength)} characters
-        stored · {count(filing.citations)} citation{filing.citations === 1 ? '' : 's'}
-      </p>
-      <p className="sub">
-        Content hash <code>{filing.contentHash}</code>. Raw documents are immutable; a correction
-        arrives as a new version, never as an edit (invariant C.3).
-      </p>
-      {filing.canonicalUrl && (
-        <p className="sub">
-          {/* The stored copy is what the claims cite; the original is context. */}
-          <a href={filing.canonicalUrl} rel="noreferrer noopener nofollow" target="_blank">
-            The original at the publisher (opens in a new tab)
-          </a>
-        </p>
-      )}
+      <section className="opening">
+        <div className="title">
+          <Crumbs
+            trail={claim && isUuid(claim) ? [[`/claim/${claim}`, 'The statement it backs']] : []}
+            here="Filing"
+          />
+          <h1 className="filing-title">{filing.title}</h1>
+          <p className="after">
+            A {filing.documentType} from {filing.sourceName}, filed{' '}
+            {filing.publishedAt ? `on ${dateLabel(day(filing.publishedAt))}` : 'on an unknown date'}. This is
+            the copy Mineral read, word for word.
+          </p>
+          <p className="after actions">
+            {cited && (
+              <a className="press" href={`#chunk-${cited.chunkId}`}>
+                Go to the quoted passage
+              </a>
+            )}
+            {filing.canonicalUrl && (
+              /* The stored copy is what the claims cite; the original is context. */
+              <a href={filing.canonicalUrl} rel="noreferrer noopener nofollow" target="_blank">
+                Open the original (in a new tab)
+              </a>
+            )}
+          </p>
+          <details className="after">
+            <summary>About this copy</summary>
+            <Facts
+              rows={[
+                ['Version', String(filing.versionNo)],
+                ['Saved', stamp(filing.capturedAt)],
+                ['Size', filing.byteSize === null ? null : bytes(filing.byteSize)],
+                ['Text', `${count(filing.rawTextLength)} characters`],
+                ['Quoted', `${count(filing.citations)} ${filing.citations === 1 ? 'time' : 'times'}`],
+                ['Source', <Tier key="tier" tier={filing.sourceTier} />],
+                ['Publisher', filing.publisher],
+                ['Number', filing.externalId],
+                ['Fingerprint', <code key="hash">{filing.contentHash}</code>],
+              ]}
+            />
+            <p className="sub after">A stored copy never changes. A correction arrives as a new version.</p>
+          </details>
+        </div>
+      </section>
 
-      <h2>Text</h2>
-      {filing.chunks.length === 0 ? (
-        <p className="sub">No text is stored for this version.</p>
-      ) : (
-        filing.chunks.map((chunk) => (
-          <div
-            key={chunk.chunkId}
-            id={`chunk-${chunk.chunkId}`}
-            className={`chunk${chunk.chunkId === citedChunkId ? ' cited' : ''}`}
-          >
-            <div className="sub">
-              chunk {chunk.chunkIndex}
-              {chunk.sectionPath ? ` · ${chunk.sectionPath}` : ''}
-              {chunk.pageNo !== null ? ` · page ${chunk.pageNo}` : ''}
-              {chunk.chunkId === citedChunkId ? ' · cited' : ''}
-            </div>
-            {chunk.text}
+      <section className="first">
+        <h2>Text of the filing</h2>
+        {filing.chunks.length === 0 ? (
+          <p className="lead">No text is stored for this version. Open the original instead.</p>
+        ) : (
+          <div className="after">
+            {filing.chunks.map((chunk, index) => {
+              const before = filing.chunks[index - 1];
+              const quoted = chunk.chunkId === citedChunkId;
+              // Where it is, said once and not again until it changes.
+              const where = [
+                chunk.sectionPath !== before?.sectionPath && chunk.sectionPath,
+                chunk.pageNo !== null && chunk.pageNo !== before?.pageNo && `page ${chunk.pageNo}`,
+              ].filter(Boolean);
+              return (
+                <div
+                  key={chunk.chunkId}
+                  id={`chunk-${chunk.chunkId}`}
+                  className={`chunk${quoted ? ' cited' : ''}`}
+                >
+                  <span className="sub">
+                    {quoted ? `Quoted passage${where.length > 0 ? ': ' : ''}` : ''}
+                    {quoted ? where.join(', ') : where.join(', ').replace(/^page/, 'Page')}
+                  </span>
+                  <div>{chunk.text}</div>
+                </div>
+              );
+            })}
           </div>
-        ))
-      )}
+        )}
+      </section>
     </>
   );
 }

@@ -1,5 +1,4 @@
-import type { Metadata, Viewport } from 'next';
-import localFont from 'next/font/local';
+import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -9,19 +8,11 @@ import { pool } from '../../../lib/pool';
 import { exact, pct, stamp } from '../../../lib/format';
 import { dateLabel } from '../../../lib/plain';
 import { picturesOf } from '../../../lib/pictures';
+import { Credits, Opening } from '../../pictures';
 import { Crumbs, Table } from '../../ui';
 import css from './chain.module.css';
 
 export const metadata: Metadata = { title: 'Supply chain' };
-export const viewport: Viewport = {
-  themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#e9e4f1' },
-    { media: '(prefers-color-scheme: dark)', color: '#211b2e' },
-  ],
-};
-
-const display = localFont({ src: '../../fonts/hepta-slab.woff2', weight: '100 900', variable: '--slab', display: 'swap' });
-const text = localFont({ src: '../../fonts/anek-latin.woff2', weight: '100 800', variable: '--sans', display: 'swap' });
 
 /** What each metal does in a magnet. */
 const METALS = [
@@ -117,60 +108,43 @@ export default async function SupplyChainPage({
   };
 
   return (
-    <div className={`${css.page} ${display.variable} ${text.variable}`}>
-      <section className={css.hero}>
-        <div className={css.title}>
-          <Crumbs here="Supply chain" />
-          <h1>{about?.title ?? focus?.name ?? chain.focus}</h1>
-        </div>
-        <div className={css.intro}>
-          {pair ? (
+    <>
+      <Opening
+        title={about?.title ?? focus?.name ?? chain.focus}
+        crumbs={<Crumbs here="Supply chain" />}
+        picture={hero}
+        caption={pair ? 'The two powders before mixing. The four unmarked piles are other rare earths.' : undefined}
+        marks={
+          pair && (
             <>
-              <p>
-                <strong>Nd</strong> is neodymium. It gives a magnet most of its strength.
-              </p>
-              <p>
-                <strong>Pr</strong> is praseodymium. It can stand in for some of the neodymium.
-              </p>
-              <p>
-                The two are so alike that pulling them apart often costs more than a magnet gains from
-                it. Plants sell them mixed, and magnet makers use them that way.
-              </p>
+              <span className={css.pr} aria-hidden="true">Pr</span>
+              <span className={css.nd} aria-hidden="true">Nd</span>
             </>
-          ) : (
-            <p>{about?.text ?? focus?.description}</p>
-          )}
-        </div>
-        {hero && (
-          <figure className={css.picture}>
-            <div>
-              <Image
-                src={hero.file}
-                alt={hero.alt}
-                width={hero.width}
-                height={hero.height}
-                sizes="(max-width: 860px) 100vw, 68vw"
-                preload
-              />
-              {pair && (
-                <>
-                  <span className={css.pr} aria-hidden="true">Pr</span>
-                  <span className={css.nd} aria-hidden="true">Nd</span>
-                </>
-              )}
-            </div>
-            <figcaption>
-              {pair
-                ? 'The two powders before mixing. The four unmarked piles are other rare earths.'
-                : hero.caption}
-            </figcaption>
-          </figure>
+          )
+        }
+      >
+        {pair ? (
+          <>
+            <p>
+              <strong className={css.symbol}>Nd</strong> is neodymium. It gives a magnet most of its strength.
+            </p>
+            <p>
+              <strong className={css.symbol}>Pr</strong> is praseodymium. It can stand in for some of the
+              neodymium.
+            </p>
+            <p>
+              The two are so alike that pulling them apart often costs more than a magnet gains from
+              it. Plants sell them mixed, and magnet makers use them that way.
+            </p>
+          </>
+        ) : (
+          <p>{about?.text ?? focus?.description}</p>
         )}
-      </section>
+      </Opening>
 
-      <section className={css.section}>
+      <section>
         <h2>From rock to motor, and back again</h2>
-        <p className={css.lead}>
+        <p className="lead">
           Follow the line down. At each stop one material becomes the next. The companies beside it have
           named a site there in a filing.
         </p>
@@ -240,9 +214,9 @@ export default async function SupplyChainPage({
         </div>
       </section>
 
-      <section className={css.section}>
+      <section>
         <h2>Four metals make the magnet work</h2>
-        <p className={css.lead}>
+        <p className="lead">
           {metals.every((metal) => metal.here)
             ? `All four can be in ${focus?.name}.`
             : metals.some((metal) => metal.here)
@@ -261,10 +235,10 @@ export default async function SupplyChainPage({
         </ul>
       </section>
 
-      <section className={css.section}>
+      <section>
         <h2>Who makes how much</h2>
         {measured.length === 0 ? (
-          <div className={css.lead}>
+          <div className="lead">
             <p>
               No tonnage is on record for any stop on this chain, so this page can’t say which company
               makes the most or where the supply depends on only a few.
@@ -279,19 +253,8 @@ export default async function SupplyChainPage({
         )}
       </section>
 
-      <details className={css.credits}>
-        <summary>Photo credits</summary>
-        <p>The photographs are resized, and some are cropped.</p>
-        <ul>
-          {shown.map((picture) => (
-            <li key={picture.name}>
-              <a href={picture.source}>{picture.caption}</a>, by {picture.author} (
-              <a href={picture.licenseUrl}>{picture.license}</a>)
-            </li>
-          ))}
-        </ul>
-      </details>
-    </div>
+      <Credits pictures={shown} />
+    </>
   );
 }
 
@@ -371,7 +334,7 @@ function Output({ material }: { material: MaterialView }) {
         </tbody>
       </Table>
       {index && (
-        <p className={css.run}>
+        <p className="sub">
           Worked out by engine {index.engineVersion} from {index.factCode.replace(/_/g, ' ')} at{' '}
           {index.producerCount} {index.producerCount === 1 ? 'company' : 'companies'} on {stamp(index.calculatedAt)}, in run{' '}
           <code>{index.calculationRunId.slice(0, 8)}</code>.

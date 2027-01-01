@@ -43,13 +43,13 @@ const STATUS_TONE: Record<string, string> = {
 };
 
 export function Status({ status }: { status: string }) {
-  return <span className={`tag ${STATUS_TONE[status] ?? ''}`}>{status}</span>;
+  return <span className={`tag ${STATUS_TONE[status] ?? ''}`}>{status.charAt(0).toUpperCase() + status.slice(1).toLowerCase()}</span>;
 }
 
 /** Tier 1 and 2 may back a financial fact; 4 and 5 are leads only (C.12). */
 export function Tier({ tier }: { tier: number | null }) {
-  if (tier === null) return <span className="tag">tier ?</span>;
-  return <span className={`tag ${tier <= 2 ? 'good' : tier >= 4 ? 'warn' : ''}`}>tier {tier}</span>;
+  if (tier === null) return <span className="tag">Source not graded</span>;
+  return <span className={`tag ${tier <= 2 ? 'good' : tier >= 4 ? 'warn' : ''}`}>Tier {tier} source</span>;
 }
 
 /** Fixed wording per code: the address bar never supplies the text. */
@@ -103,12 +103,28 @@ export function Table({ label, wide, children }: { label: string; wide?: boolean
   );
 }
 
+/** Names and values that belong to one thing. A value nobody has is left out. */
+export function Facts({ rows }: { rows: readonly (readonly [string, ReactNode])[] }) {
+  return (
+    <dl className="facts">
+      {rows
+        .filter(([, value]) => value !== null && value !== undefined && value !== false && value !== '')
+        .map(([name, value]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+    </dl>
+  );
+}
+
 /** A button that explains what it is about to spend before it does. */
 export function Confirm({ ask, why, children }: { ask: string; why: string; children: ReactNode }) {
   return (
     <details className="confirm">
       <summary>{ask}</summary>
-      <div className="panel">
+      <div className="why">
         <p>{why}</p>
         {children}
       </div>

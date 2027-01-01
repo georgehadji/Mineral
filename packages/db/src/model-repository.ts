@@ -3,13 +3,15 @@ import type { UUID } from '@mineral/domain';
 import {
   maxCostUsd,
   parseCall,
-  prepareCall,
+  prepareCalls,
+  NoModelError,
   NotChargedError,
   sendCall,
   usageOf,
   type ModelOutcome,
   type ModelRequest,
   type PreparedCall,
+  type ProviderUsage,
   type Transport,
 } from '@mineral/ai';
 import { inTransaction } from './client.ts';
@@ -26,6 +28,9 @@ import { reserveSpend, settleSpend, type ReserveOptions } from './spend-reposito
  * call with the same request produces the same object without a network round
  * trip -- and without an API key, which is what makes a recorded run
  * reproducible on a machine that has no credentials at all.
+ *
+ * A model that cannot answer is followed by the next one for its tier. Each
+ * attempt reserves its own budget and leaves its own row in the log.
  */
 
 export interface CallModelInput<T> extends ModelRequest<T> {
@@ -48,6 +53,8 @@ export interface CallModelInput<T> extends ModelRequest<T> {
 
 export interface CallModelResult<T> {
   modelRunId: UUID;
+  /** The model that answered, which is a fallback when the first could not. */
+  model: string;
   value: T;
   /** True when the provider was never contacted. */
   cached: boolean;
@@ -64,93 +71,167 @@ interface CacheRow {
   response_body: string;
 }
 
+/** A model was asked and gave no usable answer, so another one may. */
+class ModelFailure extends Error {
+  readonly reason: unknown;
+  constructor(reason: unknown) {
+    super(messageOf(reason));
+    this.reason = reason;
+  }
+}
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
 export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promise<CallModelResult<T>> {
-  // Outside the try: a schema that cannot be expressed is a programming error,
-  // not a failed call, and logging it as one would be misleading.
-  const call = prepareCall(input);
-  let reservation: UUID | null = null;
-  let answered: string | null = null;
+  // A schema that cannot be expressed is a programming error, not a failed
+  // call, so it throws here and is not logged as one.
+  const calls = prepareCalls(input);
 
-  const read = (body: string) => {
-    const outcome = parseCall(call, body);
-    input.accept?.(outcome.value);
-    return outcome;
-  };
+  // Every model's stored answer is looked for before any model is asked. A
+  // question a fallback answered has its answer, and asking again is free.
+  for (const call of calls) {
+    const outcome = await replay(pool, call.requestHash, (body) => readAnswer(input, call, body));
+    if (outcome) return record(pool, input, call, outcome, null);
+  }
+  if (input.cacheOnly) {
+    const error = new Error(`no cached response for request ${calls[0].requestHash}`);
+    await logFailure(pool, input, calls[0], null, error);
+    throw error;
+  }
 
-  try {
-    const replayed = await replay(pool, call.requestHash, read);
-    const cached = replayed !== null;
-    let latencyMs: number | null = null;
-    let outcome: ModelOutcome<T>;
-    let responseBody = '';
-
-    if (replayed) {
-      outcome = replayed;
-    } else {
-      if (input.cacheOnly) {
-        throw new Error(`no cached response for request ${call.requestHash}`);
-      }
-      reservation = await reserveSpend(pool, maxCostUsd(call), input.spend);
-      const sent = await sendCall(call, { transport: input.transport, apiKey: input.apiKey });
-      responseBody = sent.body;
-      answered = sent.body;
-      latencyMs = sent.latencyMs;
-      outcome = read(responseBody);
+  const failures: { model: string; reason: unknown }[] = [];
+  for (const call of calls) {
+    try {
+      return await askModel(pool, input, call);
+    } catch (error) {
+      // The budget and the database are the same for every model.
+      if (!(error instanceof ModelFailure)) throw error;
+      if (error.reason instanceof NoModelError) throw error.reason;
+      failures.push({ model: call.model, reason: error.reason });
     }
+  }
+  if (failures.length === 1) throw failures[0]!.reason;
+  throw new Error(
+    `no model gave a usable answer: ${failures.map((f) => `${f.model}: ${messageOf(f.reason)}`).join('; ')}`,
+    { cause: failures[0]!.reason },
+  );
+}
 
-    // The provider reports what it charged, so cost is recorded rather than
-    // estimated from a price table that would have to be kept current.
-    // A cache hit cost nothing; its tokens stay recorded, so the saving is
-    // computable from the log rather than guessed.
-    const recordedCost = cached ? 0 : outcome.costUsd;
+function readAnswer<T>(input: CallModelInput<T>, call: PreparedCall<T>, body: string): ModelOutcome<T> {
+  const outcome = parseCall(call, body);
+  input.accept?.(outcome.value);
+  return outcome;
+}
 
-    const modelRunId = await inTransaction(pool, async (client) => {
-      if (!cached) await writeCache(client, call, responseBody, outcome, outcome.costUsd);
-      if (reservation) await settleSpend(client, reservation, outcome.costUsd);
-      return logModelRun(client, {
-        input,
-        call,
-        status: cached ? 'cached' : 'completed',
-        inputTokens: outcome.inputTokens,
-        outputTokens: outcome.outputTokens,
-        responseHash: outcome.responseHash,
-        costUsd: recordedCost,
-        latencyMs,
-        error: null,
-      });
-    });
+/** One live call to one model. Throws ModelFailure when that model is at fault. */
+async function askModel<T>(
+  pool: Pool,
+  input: CallModelInput<T>,
+  call: PreparedCall<T>,
+): Promise<CallModelResult<T>> {
+  let reservation: UUID;
+  try {
+    reservation = await reserveSpend(pool, maxCostUsd(call), input.spend);
+  } catch (error) {
+    await logFailure(pool, input, call, null, error);
+    throw error;
+  }
 
-    return {
-      modelRunId,
-      value: outcome.value,
-      cached,
-      requestHash: call.requestHash,
-      responseHash: outcome.responseHash,
-      inputTokens: outcome.inputTokens,
-      outputTokens: outcome.outputTokens,
-      costUsd: recordedCost,
-      latencyMs,
-    };
+  let answered: string | null = null;
+  let live: LiveAnswer;
+  let outcome: ModelOutcome<T>;
+  try {
+    const sent = await sendCall(call, { transport: input.transport, apiKey: input.apiKey });
+    answered = sent.body;
+    live = { ...sent, reservation };
+    outcome = readAnswer(input, call, sent.body);
   } catch (error) {
     // Usage comes from the response itself: an answer that could not be read
     // was charged for all the same.
     const usage = answered === null ? null : usageOf(answered);
-    if (reservation) {
-      await settleSpend(pool, reservation, error instanceof NotChargedError ? 0 : (usage?.costUsd ?? null));
-    }
-    await logModelRun(pool, {
-      input,
-      call,
-      status: 'failed',
-      inputTokens: usage?.inputTokens ?? null,
-      outputTokens: usage?.outputTokens ?? null,
-      responseHash: null,
-      costUsd: usage?.costUsd ?? null,
-      latencyMs: null,
-      error: { message: error instanceof Error ? error.message : String(error) },
-    });
+    await settleSpend(pool, reservation, error instanceof NotChargedError ? 0 : (usage?.costUsd ?? null));
+    await logFailure(pool, input, call, usage, error);
+    throw new ModelFailure(error);
+  }
+
+  try {
+    return await record(pool, input, call, outcome, live);
+  } catch (error) {
+    await settleSpend(pool, reservation, outcome.costUsd);
+    await logFailure(pool, input, call, outcome, error);
     throw error;
   }
+}
+
+interface LiveAnswer {
+  body: string;
+  latencyMs: number;
+  reservation: UUID;
+}
+
+/** Stores and logs an answer. `live` is null for one that came from the cache. */
+async function record<T>(
+  pool: Pool,
+  input: CallModelInput<T>,
+  call: PreparedCall<T>,
+  outcome: ModelOutcome<T>,
+  live: LiveAnswer | null,
+): Promise<CallModelResult<T>> {
+  // The provider reports what it charged, so cost is recorded rather than
+  // estimated from a price table that would have to be kept current.
+  // A cache hit cost nothing; its tokens stay recorded, so the saving is
+  // computable from the log rather than guessed.
+  const costUsd = live ? outcome.costUsd : 0;
+  const latencyMs = live?.latencyMs ?? null;
+  const modelRunId = await inTransaction(pool, async (client) => {
+    if (live) {
+      await writeCache(client, call, live.body, outcome, outcome.costUsd);
+      await settleSpend(client, live.reservation, outcome.costUsd);
+    }
+    return logModelRun(client, {
+      input,
+      call,
+      status: live ? 'completed' : 'cached',
+      inputTokens: outcome.inputTokens,
+      outputTokens: outcome.outputTokens,
+      responseHash: outcome.responseHash,
+      costUsd,
+      latencyMs,
+      error: null,
+    });
+  });
+  return {
+    modelRunId,
+    model: call.model,
+    value: outcome.value,
+    cached: live === null,
+    requestHash: call.requestHash,
+    responseHash: outcome.responseHash,
+    inputTokens: outcome.inputTokens,
+    outputTokens: outcome.outputTokens,
+    costUsd,
+    latencyMs,
+  };
+}
+
+async function logFailure<T>(
+  pool: Pool,
+  input: CallModelInput<T>,
+  call: PreparedCall<T>,
+  usage: ProviderUsage | null,
+  error: unknown,
+): Promise<void> {
+  await logModelRun(pool, {
+    input,
+    call,
+    status: 'failed',
+    inputTokens: usage?.inputTokens ?? null,
+    outputTokens: usage?.outputTokens ?? null,
+    responseHash: null,
+    costUsd: usage?.costUsd ?? null,
+    latencyMs: null,
+    error: { message: messageOf(error) },
+  });
 }
 
 /**

@@ -12,11 +12,13 @@ export {
 export { zodToJsonSchema, type JsonSchema } from './json-schema.ts';
 export {
   maxCostUsd,
-  modelFor,
+  modelsFor,
   parseCall,
   prepareCall,
+  prepareCalls,
   sendCall,
   sha256,
+  NoModelError,
   NotChargedError,
   ROUTING,
   TASK_TIERS,

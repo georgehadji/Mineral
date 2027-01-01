@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { Transport } from '@mineral/ai';
+import { ROUTING, type Transport } from '@mineral/ai';
 import { createPool, type Pool } from './client.ts';
 import { callModel } from './model-repository.ts';
 
@@ -239,5 +239,59 @@ describe.skipIf(!url)('the model gateway', () => {
     expect(result.cached).toBe(false);
     expect(calls).toBe(before + 1);
     expect((await ask({ user })).cached).toBe(true);
+  });
+
+  describe('fallbacks', () => {
+    /** Answers from the model at `position` on; the ones before it fail as told. */
+    const scripted = (fail: { status: number; body: string }, position: number) => {
+      const asked: string[] = [];
+      const send: Transport = async (url, init) => {
+        asked.push(JSON.parse(init.body).model);
+        return asked.length > position ? transport(url, init) : fail;
+      };
+      return { asked, send };
+    };
+    const chain = ROUTING.strong;
+    const routed = (user: string, send: Transport) =>
+      ask({ task: 'synthesis', model: undefined, user: `${user} ${run}.`, transport: send });
+
+    afterAll(async () => {
+      await pool.query(
+        `delete from research.model_cache where request_body like $1`,
+        [`%Run ${run}.%`],
+      );
+    });
+
+    it('asks the next model when one is down, and replays its answer for free', async () => {
+      const { asked, send } = scripted({ status: 529, body: 'overloaded' }, 1);
+      const result = await routed('Down', send);
+      expect(asked).toEqual(chain.slice(0, 2));
+      expect(result.model).toBe(chain[1]);
+
+      const again = await routed('Down', send);
+      expect(again).toMatchObject({ cached: true, model: chain[1], costUsd: 0 });
+      expect(asked).toHaveLength(2);
+    });
+
+    it('asks the next model when one answers in prose', async () => {
+      const prose = JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '253 million' } }] });
+      const { asked, send } = scripted({ status: 200, body: prose }, 1);
+      expect((await routed('Prose', send)).model).toBe(chain[1]);
+      expect(asked).toHaveLength(2);
+    });
+
+    it('names every model when none could answer', async () => {
+      const { asked, send } = scripted({ status: 503, body: 'down' }, 99);
+      await expect(routed('Nobody', send)).rejects.toThrow(
+        new RegExp(chain.map((slug) => `${slug}: .*503`).join('.*')),
+      );
+      expect(asked).toEqual(chain);
+    });
+
+    it('stops at once when the account itself is refused', async () => {
+      const { asked, send } = scripted({ status: 402, body: 'no credit' }, 99);
+      await expect(routed('Broke', send)).rejects.toThrow(/402/);
+      expect(asked).toHaveLength(1);
+    });
   });
 });

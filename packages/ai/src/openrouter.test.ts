@@ -9,6 +9,7 @@ const call = {
   schema: { type: 'object', properties: {}, required: [], additionalProperties: false },
   maxTokens: 1024,
   temperature: 0,
+  forceTool: true,
 };
 
 const toolReply = JSON.stringify({
@@ -34,6 +35,13 @@ describe('the openrouter adapter', () => {
     expect(JSON.parse(buildRequestBody({ ...call, temperature: null }))).not.toHaveProperty(
       'temperature',
     );
+  });
+
+  it('asks for the tool call in words when the model rejects a forced one', () => {
+    const body = JSON.parse(buildRequestBody({ ...call, forceTool: false }));
+    expect(body.tool_choice).toBe('auto');
+    expect(body.messages[0].content).toMatch(/^You read filings\.\n\n.*record_result/);
+    expect(JSON.parse(buildRequestBody(call)).messages[0].content).toBe('You read filings.');
   });
 
   it('refuses an upstream endpoint that would drop the tool definition', () => {

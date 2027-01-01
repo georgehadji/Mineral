@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
-  modelFor,
+  maxCostUsd,
+  modelsFor,
   parseCall,
   prepareCall,
+  prepareCalls,
   sendCall,
+  NoModelError,
   ROUTING,
   TASK_TIERS,
   type Transport,
@@ -40,15 +43,31 @@ describe('routing', () => {
     expect(TASK_TIERS.classification).toBe('cheap');
     expect(TASK_TIERS.synthesis).toBe('strong');
     expect(TASK_TIERS.verification).toBe('strong');
-    expect(modelFor('extraction')).toBe(ROUTING.cheap);
-    expect(modelFor('verification')).toBe(ROUTING.strong);
+    expect(modelsFor('extraction')).toBe(ROUTING.cheap);
+    expect(modelsFor('verification')).toBe(ROUTING.strong);
     // OpenRouter slugs, namespaced by upstream provider.
-    expect(ROUTING.cheap).toBe('anthropic/claude-haiku-4.5');
-    expect(ROUTING.strong).toBe('anthropic/claude-opus-5');
+    expect(ROUTING.cheap[0]).toBe('anthropic/claude-haiku-5.5');
+    expect(ROUTING.strong[0]).toBe('anthropic/claude-opus-5.6');
   });
 
   it('lets a re-run pin the model the original used', () => {
     expect(prepareCall({ ...request, model: 'some-older-model' }).model).toBe('some-older-model');
+    expect(prepareCalls({ ...request, model: 'some-older-model' })).toHaveLength(1);
+  });
+
+  it('puts the question to each model in the form that model accepts', () => {
+    const calls = prepareCalls({ ...request, task: 'synthesis' });
+    expect(calls.map((c) => c.model)).toEqual(ROUTING.strong);
+    expect(new Set(calls.map((c) => c.requestHash)).size).toBe(calls.length);
+    // Opus 5.6 answers a forced tool call with a 400.
+    expect(calls.map((c) => JSON.parse(c.body).tool_choice === 'auto')).toEqual([true, false, false]);
+  });
+
+  it('reserves the dearest listed price for a model it does not know', () => {
+    const unknown = maxCostUsd(prepareCall({ ...request, model: 'x' }));
+    for (const call of [...prepareCalls(request), ...prepareCalls({ ...request, task: 'synthesis' })]) {
+      expect(maxCostUsd({ ...call, body: 'x' })).toBeLessThanOrEqual(unknown);
+    }
   });
 });
 
@@ -120,5 +139,13 @@ describe('sending', () => {
   it('reports a provider failure rather than parsing the error page', async () => {
     const transport: Transport = async () => ({ status: 529, body: 'overloaded' });
     await expect(sendCall(prepareCall(request), { transport, apiKey: 'k' })).rejects.toThrow(/529/);
+  });
+
+  it('tells a refused account apart from a model that is down', async () => {
+    const answer = (status: number): Transport => async () => ({ status, body: 'no' });
+    for (const status of [401, 402]) {
+      await expect(sendCall(prepareCall(request), { transport: answer(status), apiKey: 'k' })).rejects.toThrow(NoModelError);
+    }
+    await expect(sendCall(prepareCall(request), { transport: answer(404), apiKey: 'k' })).rejects.not.toThrow(NoModelError);
   });
 });

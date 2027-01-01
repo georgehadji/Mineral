@@ -167,8 +167,8 @@ runs with different assumptions both have to stay readable.
 
 Every model call goes through OpenRouter, is logged to `research.model_runs`,
 and has its response stored in `research.model_cache` under a hash of the
-request. Temperature is 0 and structured output comes from a forced tool call,
-not from parsing prose, so the same request has one answer. The key goes in
+request. Structured output comes from a tool call, not from parsing prose, and a
+stored answer is replayed, so the same request has one answer. The key goes in
 `.env`, and nothing else in the repo needs it:
 
 ```
@@ -183,15 +183,26 @@ Run it twice. The first call reaches the provider; the second reports `cached`,
 costs nothing, and never opens a socket. A replay needs no API key at all,
 which is what makes a recorded run reproducible on a machine with no
 credentials. The request hash covers the model, system prompt, user prompt,
-response schema, temperature and token limit, so anything that could change
+response schema and token limit, so anything that could change
 the answer misses the cache, and nothing else does.
 
 Routing sends mechanical work to the cheap tier and judgement to the strong
-one: extraction and classification to `anthropic/claude-haiku-4.5`, synthesis
-and verification to `anthropic/claude-opus-5`. Change `ROUTING` in
-`packages/ai/src/gateway.ts` to move a tier, and
-`provider.require_parameters` keeps a request away from any upstream endpoint
-that would drop the tool definition and answer in prose instead.
+one. Each tier has a first model and two fallbacks, asked in order:
+
+| Tier | Tasks | First | Fallbacks |
+| --- | --- | --- | --- |
+| cheap | extraction, classification | `anthropic/claude-haiku-5.5` | `anthropic/claude-haiku-4.5`, `google/gemini-helium` |
+| strong | synthesis, verification | `anthropic/claude-opus-5.6` | `anthropic/claude-opus-5`, `openai/gpt-6.2-sol` |
+
+A fallback is asked when a model is down, refuses the request, or gives an
+answer that cannot be used. Nothing is retried elsewhere when the cause is the
+same for every model: no key, no credit, no connection, or the daily budget.
+Every attempt reserves budget and is logged under the model that was asked.
+
+Change `ROUTING` in `packages/ai/src/gateway.ts` to move a tier, and add the
+model to `MODELS` beside it: its highest price, which the daily budget reserves,
+and whether it accepts a forced tool call. `provider.require_parameters` keeps a
+request away from any upstream endpoint that would drop the tool definition.
 
 Cost is not estimated. OpenRouter reports what each call was charged and that
 number is stored, so there is no price table to keep current; a call the

@@ -18,26 +18,51 @@ import { zodToJsonSchema } from './json-schema.ts';
 
 export type ModelTier = 'cheap' | 'strong';
 
-/** OpenRouter slugs, checked against its published model list. */
-export const ROUTING: Record<ModelTier, string> = {
-  cheap: 'anthropic/claude-haiku-4.5',
-  strong: 'anthropic/claude-opus-5',
+/**
+ * OpenRouter slugs, checked against its published model list. The first model
+ * of a tier answers; the rest are asked in order when it cannot. The second is
+ * the model the tier used before, the third comes from another maker, so that
+ * neither a bad release nor an outage at one company stops a run.
+ */
+export const ROUTING: Record<ModelTier, readonly [string, ...string[]]> = {
+  cheap: ['anthropic/claude-haiku-5.5', 'anthropic/claude-haiku-4.5', 'google/gemini-helium'],
+  strong: ['anthropic/claude-opus-5.6', 'anthropic/claude-opus-5', 'openai/gpt-6.2-sol'],
 };
 
-/**
- * The most a routed model charges, in dollars per million tokens, taken from
- * OpenRouter's dearest regional endpoint (December 2026). Used only to reserve
- * budget before a call; what is recorded is always what the provider reports.
- * A model that is not listed is assumed to be the dearest one here.
- */
-const PRICE_CEILING: Record<string, { input: number; output: number }> = {
-  [ROUTING.cheap]: { input: 1.1, output: 5.5 },
-  [ROUTING.strong]: { input: 5.5, output: 27.5 },
+interface ModelTraits {
+  /**
+   * The most the model charges, in dollars per million tokens, taken from
+   * OpenRouter's dearest regional endpoint (January 2027). Used only to reserve
+   * budget before a call; what is recorded is always what the provider reports.
+   */
+  input: number;
+  output: number;
+  /** False for a model that answers a forced tool call with a 400. */
+  forcedTool: boolean;
+}
+
+const MODELS: Record<string, ModelTraits> = {
+  // Anthropic charges prompts over 100K tokens five times as much; this is that price.
+  'anthropic/claude-haiku-5.5': { input: 0.55, output: 2.75, forcedTool: true },
+  'anthropic/claude-haiku-4.5': { input: 1.1, output: 5.5, forcedTool: true },
+  'google/gemini-helium': { input: 1.65, output: 8.25, forcedTool: true },
+  'anthropic/claude-opus-5.6': { input: 4.4, output: 22, forcedTool: false },
+  'anthropic/claude-opus-5': { input: 5.5, output: 27.5, forcedTool: true },
+  'openai/gpt-6.2-sol': { input: 2.4, output: 12, forcedTool: true },
 };
+
+/** A model that is not listed is assumed to cost as much as the dearest one here. */
+const UNLISTED: ModelTraits = {
+  input: Math.max(...Object.values(MODELS).map((m) => m.input)),
+  output: Math.max(...Object.values(MODELS).map((m) => m.output)),
+  forcedTool: true,
+};
+
+const traitsOf = (model: string): ModelTraits => MODELS[model] ?? UNLISTED;
 
 /** An upper estimate of one call: a token is never taken to exceed 3 bytes. */
 export function maxCostUsd(call: PreparedRequest): number {
-  const price = PRICE_CEILING[call.model] ?? PRICE_CEILING[ROUTING.strong]!;
+  const price = traitsOf(call.model);
   const inputTokens = Buffer.byteLength(call.body) / 3;
   return (inputTokens * price.input + call.maxTokens * price.output) / 1e6;
 }
@@ -56,7 +81,8 @@ export const TASK_TIERS: Record<ModelTask, ModelTier> = {
   verification: 'strong',
 };
 
-export function modelFor(task: ModelTask): string {
+/** The models for a task, in the order they are asked. */
+export function modelsFor(task: ModelTask): readonly [string, ...string[]] {
   const tier = TASK_TIERS[task];
   if (!tier) throw new Error(`no tier configured for task ${task}`);
   return ROUTING[tier];
@@ -94,7 +120,7 @@ export interface ModelRequest<T> {
   schema: ZodType<T, ZodTypeDef, unknown>;
   toolName?: string;
   maxTokens?: number;
-  /** Pins the model instead of routing, so a re-run can use the original. */
+  /** Pins one model, with no fallback, so a re-run can use the original. */
   model?: string;
 }
 
@@ -115,8 +141,18 @@ export interface PreparedCall<T> extends PreparedRequest {
   schema: ZodType<T, ZodTypeDef, unknown>;
 }
 
+/** The same question put to each model that may answer it, in order. */
+export function prepareCalls<T>(request: ModelRequest<T>): [PreparedCall<T>, ...PreparedCall<T>[]] {
+  const [first, ...rest] = request.model ? ([request.model] as const) : modelsFor(request.task);
+  return [prepareFor(request, first), ...rest.map((model) => prepareFor(request, model))];
+}
+
+/** The call for the model that is asked first. */
 export function prepareCall<T>(request: ModelRequest<T>): PreparedCall<T> {
-  const model = request.model ?? modelFor(request.task);
+  return prepareCalls(request)[0];
+}
+
+function prepareFor<T>(request: ModelRequest<T>, model: string): PreparedCall<T> {
   const toolName = request.toolName ?? DEFAULT_TOOL_NAME;
   const maxTokens = request.maxTokens ?? DEFAULT_MAX_TOKENS;
   const body = buildRequestBody({
@@ -127,6 +163,7 @@ export function prepareCall<T>(request: ModelRequest<T>): PreparedCall<T> {
     schema: zodToJsonSchema(request.schema),
     maxTokens,
     temperature: TEMPERATURE,
+    forceTool: traitsOf(model).forcedTool,
   });
   return {
     provider: OPENROUTER_PROVIDER,
@@ -162,7 +199,9 @@ const fetchTransport: Transport = async (url, init) => {
     // failure, a timeout above all, may have come after the model ran.
     const code = ((error as Error).cause as { code?: string } | undefined)?.code;
     const message = `openrouter could not be reached: ${code ?? (error as Error).message}`;
-    if (code === 'ENOTFOUND' || code === 'ECONNREFUSED' || code === 'EAI_AGAIN') throw new NotChargedError(message);
+    if (code === 'ENOTFOUND' || code === 'ECONNREFUSED' || code === 'EAI_AGAIN') {
+      throw new NoModelError(message);
+    }
     throw new Error(message, { cause: error });
   }
   return { status: response.status, body: await response.text() };
@@ -170,8 +209,16 @@ const fetchTransport: Transport = async (url, init) => {
 
 /** A call that failed before the model ran, so it cost nothing. */
 export class NotChargedError extends Error {
-  override readonly name = 'NotChargedError';
+  override readonly name: string = 'NotChargedError';
 }
+
+/** A failure no other model would escape: no key, no credit, no connection. */
+export class NoModelError extends NotChargedError {
+  override readonly name = 'NoModelError';
+}
+
+/** The key is refused, or the account has no credit. */
+const ACCOUNT_REFUSED = new Set([401, 402]);
 
 /** Statuses a gateway gives when it stopped waiting for a model that may have run. */
 const MAY_HAVE_RUN = new Set([408, 504, 524]);
@@ -187,7 +234,7 @@ export async function sendCall(
 ): Promise<{ body: string; latencyMs: number }> {
   const apiKey = options.apiKey ?? process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
-    throw new NotChargedError('OPENROUTER_API_KEY is not set; a live call needs one, a cached call does not');
+    throw new NoModelError('OPENROUTER_API_KEY is not set; a live call needs one, a cached call does not');
   }
   const transport = options.transport ?? fetchTransport;
   const started = Date.now();
@@ -199,6 +246,7 @@ export async function sendCall(
   const latencyMs = Date.now() - started;
   if (response.status !== 200) {
     const message = `openrouter returned ${response.status}: ${response.body.slice(0, 300)}`;
+    if (ACCOUNT_REFUSED.has(response.status)) throw new NoModelError(message);
     throw MAY_HAVE_RUN.has(response.status) ? new Error(message) : new NotChargedError(message);
   }
   return { body: response.body, latencyMs };

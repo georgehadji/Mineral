@@ -13,8 +13,11 @@ import type { JsonSchema } from './json-schema.ts';
 export const OPENROUTER_PROVIDER = 'openrouter';
 export const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 
-/** Structured output comes from a forced tool call, not from parsing prose. */
+/** Structured output comes from a tool call, not from parsing prose. */
 const TOOL_DESCRIPTION = 'Record the answer in exactly this structure.';
+
+const toolOnly = (name: string): string =>
+  `Answer by calling the ${name} tool exactly once. Do not answer in prose.`;
 
 export interface OpenRouterCall {
   model: string;
@@ -30,6 +33,12 @@ export interface OpenRouterCall {
    * drop, so sending it to them fails the call.
    */
   temperature: number | null;
+  /**
+   * False for the models that reject a forced tool call with a 400. They are
+   * told to call the tool instead. That is an instruction and not a guarantee,
+   * so an answer in prose is still refused when it is parsed.
+   */
+  forceTool: boolean;
 }
 
 /**
@@ -45,7 +54,7 @@ export function buildRequestBody(call: OpenRouterCall): string {
     max_tokens: call.maxTokens,
     ...(call.temperature === null ? {} : { temperature: call.temperature }),
     messages: [
-      { role: 'system', content: call.system },
+      { role: 'system', content: call.forceTool ? call.system : `${call.system}\n\n${toolOnly(call.toolName)}` },
       { role: 'user', content: call.user },
     ],
     tools: [
@@ -54,7 +63,7 @@ export function buildRequestBody(call: OpenRouterCall): string {
         function: { name: call.toolName, description: TOOL_DESCRIPTION, parameters: call.schema },
       },
     ],
-    tool_choice: { type: 'function', function: { name: call.toolName } },
+    tool_choice: call.forceTool ? { type: 'function', function: { name: call.toolName } } : 'auto',
     provider: { require_parameters: true },
   });
 }

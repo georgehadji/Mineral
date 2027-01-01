@@ -55,7 +55,7 @@ try {
   for (const assumption of result.value.assumptions) console.log(`  assumed: ${assumption}`);
   const cost = result.costUsd === null ? 'no cost reported' : `$${result.costUsd.toFixed(6)}`;
   console.log(
-    `\n  ${result.cached ? 'cached' : 'live'}  ${result.inputTokens} in / ${result.outputTokens} out  ${cost}` +
+    `\n  ${result.cached ? 'cached' : 'live'}  ${result.model}  ${result.inputTokens} in / ${result.outputTokens} out  ${cost}` +
       `\n  request ${result.requestHash.slice(0, 12)}  model run ${result.modelRunId}`,
   );
 } catch (error) {

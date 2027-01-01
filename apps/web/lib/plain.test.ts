@@ -73,7 +73,7 @@ describe('plain words', () => {
       year(2025, { net_income: -2e6, cash_and_equivalents: 7e6, operating_cash_flow: -20e6, capital_expenditure: 2076 }),
     ];
     expect(headline('profit', years)).toBe('It lost money in both years');
-    expect(headline('cash', years)).toBe('Cash in the bank went up: $1M at the end of 2024, $7M at the end of 2025');
+    expect(headline('cash', years)).toBe('Cash on hand went up: $1M at the end of 2024, $7M at the end of 2025');
     expect(headline('building', years)).toBe('In 2025 the business used up $20M of cash, with almost no building costs reported');
   });
 

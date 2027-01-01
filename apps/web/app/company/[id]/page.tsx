@@ -337,7 +337,7 @@ export default async function CompanyPage({
               </ChartCard>
             )}
             {titles.cash && (
-              <ChartCard title={titles.cash} meaning="Cash against total debt, on the last day of each financial year. Short-term investments are not in these bars.">
+              <ChartCard title={titles.cash} meaning="Cash it can use at once, next to total debt, on the last day of each financial year. Money in term deposits and other short-term investments is not in these bars.">
                 <YearColumns years={years} series={SAVINGS} />
               </ChartCard>
             )}
@@ -422,9 +422,11 @@ export default async function CompanyPage({
           </>
         ) : (
           <p className="lead">
-            There is no estimate. Mineral makes one as part of its research, and only when a company had a
-            year in which the business brought in more cash than it spent on building. Without such a
-            year, any number would be a guess dressed up as a fact.
+            {thesis
+              ? 'There is no estimate: this research came without one. '
+              : 'There is no estimate yet, because Mineral has not finished any research on this company. '}
+            It gives one only when a company had a year in which the business brought in more cash than it
+            spent on building. Without such a year, any number would be a guess dressed up as a fact.
           </p>
         )}
       </section>

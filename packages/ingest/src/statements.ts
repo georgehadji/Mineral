@@ -389,6 +389,7 @@ function readBalance(rows: readonly Row[], headerOf: (row: Row) => Header | null
       add('total_assets', assets, header, 'balance');
       const again = equity && after.some((row) => row.line !== equity.line && matches(row, 'equity') && samePair(row, equity));
       if (equity && again) add('total_equity', equity, header, 'balance');
+      problems.push('the balance sheet prints no total for liabilities');
       return;
     }
   }

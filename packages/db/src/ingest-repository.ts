@@ -15,18 +15,49 @@ import {
  * differently from the latest version adds a version rather than overwriting.
  */
 
+/** Who published a document, and how far its word goes (tiers: docs/spec). */
+export interface DocumentSource {
+  sourceName: string;
+  sourceType: string;
+  sourceTier: 1 | 2 | 3 | 4 | 5;
+  publisher: string | null;
+  baseUrl: string | null;
+}
+
+/** What a company itself publishes, whichever exchange it is listed on. */
+export const COMPANY_REPORTS: DocumentSource = {
+  sourceName: 'Company reports',
+  sourceType: 'company_report',
+  sourceTier: 1,
+  publisher: null,
+  baseUrl: null,
+};
+/** Official too, but not audited, and written to persuade. */
+export const COMPANY_PRESENTATIONS: DocumentSource = {
+  sourceName: 'Company presentations',
+  sourceType: 'company_presentation',
+  sourceTier: 2,
+  publisher: null,
+  baseUrl: null,
+};
+
 type SubjectRole = 'subject' | 'issuer' | 'mentioned' | 'counterparty';
 
 export interface IngestDocumentInput {
   /** Stable provider identifier, e.g. an EDGAR accession number. */
   externalId: string;
-  canonicalUrl: string;
+  /** Absent for a file that came from a disk rather than an address. */
+  canonicalUrl?: string;
+  /** EDGAR unless said otherwise. */
+  source?: DocumentSource;
+  /** Who published this one, where the source is not itself the publisher. */
+  publisher?: string;
   documentType: string;
   title: string;
   /** The day it was published. Stored as midnight UTC, whatever zone this runs in. */
   publishedAt?: string;
   /** Bytes exactly as fetched. Hashed unmodified. */
-  content: string;
+  content: string | Uint8Array;
   mimeType: string;
   /** Searchable text, when it differs from the fetched bytes (HTML -> text). */
   text?: string;
@@ -49,26 +80,29 @@ export interface IngestDocumentResult {
   chunkCount: number;
 }
 
-/** Registers EDGAR once; the unique source name makes repeat calls no-ops. */
-export async function ensureEdgarSource(client: PoolClient | Pool): Promise<UUID> {
+/** Registers a source once; the unique source name makes repeat calls no-ops. */
+export async function ensureSource(
+  client: PoolClient | Pool,
+  source: DocumentSource = EDGAR_SOURCE,
+): Promise<UUID> {
   await client.query(
     `insert into evidence.sources (source_name, source_type, source_tier, publisher, base_url)
      values ($1, $2, $3, $4, $5)
      on conflict (source_name) do nothing`,
     [
-      EDGAR_SOURCE.sourceName,
-      EDGAR_SOURCE.sourceType,
-      EDGAR_SOURCE.sourceTier,
-      EDGAR_SOURCE.publisher,
-      EDGAR_SOURCE.baseUrl,
+      source.sourceName,
+      source.sourceType,
+      source.sourceTier,
+      source.publisher,
+      source.baseUrl,
     ],
   );
   const { rows } = await client.query<{ id: string }>(
     `select id from evidence.sources where source_name = $1`,
-    [EDGAR_SOURCE.sourceName],
+    [source.sourceName],
   );
   const id = rows[0]?.id;
-  if (!id) throw new Error('failed to register the EDGAR source');
+  if (!id) throw new Error(`failed to register the source ${source.sourceName}`);
   return id;
 }
 
@@ -76,9 +110,12 @@ export async function ingestDocument(
   pool: Pool,
   input: IngestDocumentInput,
 ): Promise<IngestDocumentResult> {
+  const source = input.source ?? EDGAR_SOURCE;
+  const text = input.text ?? input.content;
+  if (typeof text !== 'string') throw new Error(`${input.title}: a binary document needs its text read first`);
   const contentHash = sha256(input.content);
   return inTransaction(pool, async (client) => {
-    const sourceId = await ensureEdgarSource(client);
+    const sourceId = await ensureSource(client, source);
 
     const documentId = await firstOrExisting(
       client,
@@ -89,11 +126,11 @@ export async function ingestDocument(
        returning id`,
       [
         sourceId,
-        input.canonicalUrl,
+        input.canonicalUrl ?? null,
         input.externalId,
         input.documentType,
         input.title,
-        EDGAR_SOURCE.publisher,
+        input.publisher ?? source.publisher,
         input.publishedAt ?? null,
       ],
       `select id from evidence.documents where source_id = $1 and external_id = $2`,
@@ -107,8 +144,6 @@ export async function ingestDocument(
         [documentId, input.subjectEntityId, input.subjectRole ?? 'issuer'],
       );
     }
-
-    const text = input.text ?? input.content;
 
     // SEC re-renders a filing's HTML between fetches without changing a word:
     // Energy Fuels' 10-Qs came back an hour apart as new bytes and identical
@@ -162,7 +197,7 @@ export async function ingestDocument(
       [
         documentId,
         contentHash,
-        input.canonicalUrl,
+        input.canonicalUrl ?? null,
         input.mimeType,
         Buffer.byteLength(input.content),
         text,
@@ -246,7 +281,7 @@ export async function ingestXbrlFacts(
   input: IngestXbrlFactsInput,
 ): Promise<IngestXbrlFactsResult> {
   return inTransaction(pool, async (client) => {
-    const sourceId = await ensureEdgarSource(client);
+    const sourceId = await ensureSource(client);
     const definitionIds = await ensureFactDefinitions(client, FACT_DEFINITIONS);
     const filingVersions = await filingVersionsByAccession(
       client,

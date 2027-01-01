@@ -16,6 +16,7 @@
     "check": "pnpm typecheck && pnpm test",
     "resolve": "node --env-file-if-exists=.env packages/db/src/resolve-cli.ts",
     "ingest": "node --env-file-if-exists=.env packages/db/src/ingest-cli.ts",
+    "ingest:pdf": "node --env-file-if-exists=.env packages/db/src/ingest-pdf-cli.ts",
     "calc": "node --env-file-if-exists=.env packages/db/src/calc-cli.ts",
     "ask": "node --env-file-if-exists=.env packages/db/src/ask-cli.ts",
     "research": "node --env-file-if-exists=.env packages/db/src/research-cli.ts",

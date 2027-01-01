@@ -252,8 +252,11 @@ export function statedQuantities(statement: string): Quantity[] {
   return read(plain).filter((quantity) => !quantity.year);
 }
 
-/** "(In thousands)", "in millions, except per share data". */
-const TABLE_SCALE = /\bin\s+(thousands|millions|billions)\b/i;
+/**
+ * "(In thousands)", "in millions, except per share data", and the headings of a
+ * report from outside the US: "$'000", "A$ million", "US$m".
+ */
+const TABLE_SCALE = /\bin\s+(thousands|millions|billions)\b|\$\s?(?:('000)s?|(million|m))\b/i;
 
 /** Everything a quote could be cited for, spelled-out numbers included. */
 export function quotedQuantities(quote: string): Quantity[] {
@@ -263,7 +266,7 @@ export function quotedQuantities(quote: string): Quantity[] {
   if (!header) return plain;
   // What follows a header is a cell of its table, or may be: a per-share row is
   // not in thousands. So each figure is offered both ways.
-  const factor = SCALES[header[1]!.toLowerCase().replace(/s$/, '')]!;
+  const factor = header[2] ? SCALES.thousand! : SCALES[(header[1] ?? header[3]!).toLowerCase().replace(/s$/, '')]!;
   const cells = read(text.slice(header.index + header[0].length))
     .filter((cell) => !cell.scaled && !cell.year && (cell.bare || cell.kind === 'money'))
     .map((cell) => ({

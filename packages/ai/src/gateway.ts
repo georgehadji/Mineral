@@ -12,7 +12,7 @@ import { zodToJsonSchema } from './json-schema.ts';
  * answer, not a similar one.
  */
 
-export type ModelTier = 'cheap' | 'strong';
+export type ModelTier = 'cheap' | 'strong' | 'reviewer';
 
 /**
  * OpenRouter slugs, checked against its published model list. The first model
@@ -20,10 +20,15 @@ export type ModelTier = 'cheap' | 'strong';
  * the model the tier used before, the third comes from another maker, so that
  * neither a bad release nor an outage at one company stops a run. A model
  * Anthropic serves is asked there first and on OpenRouter second.
+ *
+ * The reviewer has no second model on purpose: the operator asked for every
+ * finding to be checked by this one, and a check by another has to be a
+ * decision rather than an outage.
  */
 export const ROUTING: Record<ModelTier, readonly [string, ...string[]]> = {
   cheap: ['anthropic/claude-haiku-5.5', 'anthropic/claude-haiku-4.5', 'google/gemini-helium'],
   strong: ['anthropic/claude-opus-5.6', 'anthropic/claude-opus-5', 'openai/gpt-6.2-sol'],
+  reviewer: ['anthropic/claude-sonnet-5.6'],
 };
 
 interface ModelTraits {
@@ -50,6 +55,7 @@ const MODELS: Record<string, ModelTraits> = {
   'google/gemini-helium': { input: 1.65, output: 8.25, forcedTool: true },
   'anthropic/claude-opus-5.6': { input: 4.4, output: 22, forcedTool: false },
   'anthropic/claude-opus-5': { input: 5.5, output: 27.5, forcedTool: true },
+  'anthropic/claude-sonnet-5.6': { input: 2.2, output: 11, forcedTool: false },
   'openai/gpt-6.2-sol': { input: 2.4, output: 12, forcedTool: true },
 };
 
@@ -73,14 +79,15 @@ export type ModelTask = 'extraction' | 'classification' | 'synthesis' | 'verific
 
 /**
  * Reading a number out of a filing is mechanical and goes to the cheap tier.
- * Synthesis and verification go to the strong one: they are where a wrong
- * answer is both most expensive and hardest to notice.
+ * Synthesis goes to the strong one: it is where a wrong answer is both most
+ * expensive and hardest to notice. Verification goes to a model that writes
+ * none of the findings, so that nothing marks its own work.
  */
 export const TASK_TIERS: Record<ModelTask, ModelTier> = {
   extraction: 'cheap',
   classification: 'cheap',
   synthesis: 'strong',
-  verification: 'strong',
+  verification: 'reviewer',
 };
 
 /** The models for a task, in the order they are asked. */

@@ -20,6 +20,7 @@ export type CheckType =
   | 'source_tier'
   | 'contradiction'
   | 'schema'
+  | 'model_review'
   | 'other';
 
 export type CheckStatus = 'passed' | 'failed' | 'skipped';
@@ -44,6 +45,10 @@ export interface VerifiableEvidence {
    * the statement it supports, and the row it came from usually knows it.
    */
   periodEnd: string | null;
+  /** What the cited fact measures. */
+  factName?: string | null;
+  /** supports, contradicts or context; supports when absent. */
+  role?: string;
 }
 
 export interface VerifiableClaim {
@@ -52,6 +57,8 @@ export interface VerifiableClaim {
   claimType: string;
   statement: string;
   status: string;
+  /** What its author called it, when a verification has changed `status` since. */
+  authoredStatus?: string;
   evidence: VerifiableEvidence[];
 }
 
@@ -383,8 +390,15 @@ export interface VerificationVerdict {
  * `snapshot` is the text of every passage the run could have cited. It never
  * changes a verdict: it only lets a failed number check say that the figure is
  * real and the citation is not.
+ *
+ * `reviews` are checks made elsewhere, by a model that read the claims. They
+ * count like the rules' own, so they can fail a claim and never excuse one.
  */
-export function verifyClaims(claims: VerifiableClaim[], snapshot: readonly string[] = []): VerificationVerdict {
+export function verifyClaims(
+  claims: VerifiableClaim[],
+  snapshot: readonly string[] = [],
+  reviews: readonly CheckResult[] = [],
+): VerificationVerdict {
   const checks: CheckResult[] = [];
   let figures: Quantity[] | undefined;
   const elsewhere = () => (figures ??= snapshot.flatMap(quotedQuantities));
@@ -394,7 +408,7 @@ export function verifyClaims(claims: VerifiableClaim[], snapshot: readonly strin
     checks.push(checkDates(claim));
     checks.push(checkTier(claim));
   }
-  checks.push(...checkContradictions(claims));
+  checks.push(...checkContradictions(claims), ...reviews);
 
   const failed = checks.filter((check) => check.status === 'failed');
   const serious = failed.filter((check) => check.severity === 'error' || check.severity === 'critical');

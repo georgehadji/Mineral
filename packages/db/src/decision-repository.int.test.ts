@@ -88,6 +88,15 @@ describe.skipIf(!url)('the decision layer', () => {
     return last[1]!;
   }
 
+  /** The reviewing model, accepting everything it is shown. */
+  const reviewAll = (prompt: string) => ({
+    reviews: [...prompt.matchAll(/^\[claim (\d+)\]/gm)].map(([, claim]) => ({
+      claim,
+      verdict: 'supported',
+      reason: 'the evidence says so',
+    })),
+  });
+
   const finding = (code: string, chunkId: string) => ({
     claim_key: `${code}_finding_${run}`,
     claim_type: 'business_fact',
@@ -119,6 +128,7 @@ describe.skipIf(!url)('the decision layer', () => {
       const request = JSON.parse(init.body) as { messages: { content: string }[] };
       const prompt = request.messages.map((message) => message.content).join('\n');
 
+      if (prompt.includes('You check research findings')) return toolReply(reviewAll(prompt));
       if (prompt.includes('You write the investment thesis')) {
         const approved = [...prompt.matchAll(/\[assumption_code: (\w+)\]/g)].map((m) => m[1]!);
         const claimKey = /\[claim_key: (\S+)\]/.exec(prompt)?.[1] ?? '';
@@ -798,8 +808,8 @@ describe.skipIf(!url)('the decision layer', () => {
       broken = false;
       const result = await retryPipeline(pool, failed.runId, { transport, apiKey: 'test-key', calc: engine().calc });
       expect(result.research?.runId).toBe(failed.runId);
-      // The module that failed, and the thesis.
-      expect(transport.calls - callsBefore).toBe(2);
+      // The module that failed, the review of the claims, and the thesis.
+      expect(transport.calls - callsBefore).toBe(3);
       expect(await runStatus(pool, failed.runId)).toMatchObject({ status: 'completed', failure: null });
       const { stored, keys } = await claims(failed.runId);
       expect(stored).toBe(keys);
@@ -854,6 +864,21 @@ describe.skipIf(!url)('the decision layer', () => {
       );
       expect(rows).toHaveLength(1);
       expect(rows[0]!.calculation_run_id).not.toBeNull();
+    });
+
+    it('writes no thesis from findings nobody could review, and goes on when they are', async () => {
+      const good = stub({});
+      let down = true;
+      const transport: Transport = async (url, init) =>
+        down && init.body.includes('You check research findings')
+          ? { status: 500, body: 'overloaded' }
+          : good(url, init);
+      const { research, stages } = await start('2026-07-26', transport);
+      expect(stages.map(({ status }) => status)).toEqual(['failed', 'skipped', 'skipped']);
+
+      down = false;
+      const again = await retryPipeline(pool, research.runId, { transport, apiKey: 'test-key', calc: engine().calc });
+      expect(again.stages.map(({ status }) => status)).toEqual(['completed', 'completed', 'completed']);
     });
 
     it('keeps an assumption that rests on an earlier module\'s finding', async () => {

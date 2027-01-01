@@ -206,12 +206,13 @@ response schema and token limit, so anything that could change
 the answer misses the cache, and nothing else does.
 
 Routing sends mechanical work to the cheap tier and judgement to the strong
-one. Each tier has a first model and two fallbacks, asked in order:
+one. Those tiers have a first model and two fallbacks, asked in order:
 
 | Tier | Tasks | First | Fallbacks |
 | --- | --- | --- | --- |
 | cheap | extraction, classification | `anthropic/claude-haiku-5.5` | `anthropic/claude-haiku-4.5`, `google/gemini-helium` |
-| strong | synthesis, verification | `anthropic/claude-opus-5.6` | `anthropic/claude-opus-5`, `openai/gpt-6.2-sol` |
+| strong | synthesis | `anthropic/claude-opus-5.6` | `anthropic/claude-opus-5`, `openai/gpt-6.2-sol` |
+| reviewer | verification | `anthropic/claude-sonnet-5.6` | none, so every finding is checked by the same model |
 
 A fallback is asked when a model is down, refuses the request, or gives an
 answer that cannot be used. A provider with no credit or a refused key is left
@@ -280,13 +281,14 @@ is what the total is made of and is the more checkable thing to dispute.
 
 ## Verification
 
-A separate deterministic pass over what a run wrote.
+A separate pass over what a run wrote: fixed rules, then a second model that
+reads every claim.
 
 ```bash
 pnpm verify "MP"
 ```
 
-Four rules, none of which consults a model: a quote must appear in the chunk it
+Four of the rules: a quote must appear in the chunk it
 cites, every number in a statement must appear in the evidence that statement
 cites, a financial claim may not rest only on a tier 4 or 5 source, and two
 claims sharing a `claim_key` must not say different things. Each rule writes a
@@ -302,6 +304,17 @@ check did it. It becomes `CONTRADICTED` when another claim disagrees with it and
 includes a real figure cited to the wrong passage. Neither is used further on. A
 figure the quote cut off but its own passage contains is only a warning.
 Verifying a run again corrects the labels an earlier pass gave.
+
+The rules cannot tell that a real quote says something other than the claim
+does. So Claude Sonnet 5.6, which writes none of the findings, reads each claim
+with the whole passage it cites and calls it supported, overstated or
+unsupported. Overstated is a warning; unsupported sets the claim aside like a
+failed rule. It can only add a failure and never clears one. Its verdicts are
+stored as `model_review` checks with the reason it gave. This runs in every
+`pnpm pipeline` and every `pnpm verify`. If the model cannot be reached the
+verification fails and can be tried again, and no thesis is written from
+findings nobody checked. Checking an unchanged run again replays the stored
+answers and costs nothing.
 
 This repeats work the module runtime already does at write time, on purpose. A
 check that only runs on the way in cannot catch a row that arrived another way,
@@ -400,7 +413,7 @@ pnpm user list
 address and per account.
 
 One person may have one run going and start ten a day. Model calls share a
-budget of `MINERAL_DAILY_SPEND_USD` (default $1) per UTC day, over the web app
+budget of `MINERAL_DAILY_SPEND_USD` (default $1, `none` for no limit) per UTC day, over the web app
 and the CLIs together: each call reserves the most it could cost before it is
 sent, so the budget cannot be overrun by calls that go out together.
 

@@ -1,6 +1,11 @@
 import type { Pool, PoolClient } from 'pg';
 import type { UUID } from '@mineral/domain';
 import {
+  renderReview,
+  REVIEW_SYSTEM,
+  reviewBatches,
+  reviewChecks,
+  ReviewSchema,
   verifyClaims,
   type CheckResult,
   type VerifiableClaim,
@@ -8,12 +13,13 @@ import {
   type VerificationVerdict,
 } from '@mineral/research';
 import { inTransaction } from './client.ts';
+import { callModel, type CallModelInput } from './model-repository.ts';
 import { utcDay } from './visible.ts';
 
 /**
  * Verification (report J.7). It reads what a run wrote, applies the
- * deterministic rules in packages/research, records every check, and demotes
- * the claims that failed.
+ * deterministic rules in packages/research, has a second model read each claim
+ * against its evidence, records every check, and demotes the claims that failed.
  *
  * It runs against stored rows rather than module output on purpose. The
  * runtime already refuses a bad citation on the way in; this pass can be run
@@ -46,6 +52,9 @@ interface ClaimRow {
   claim_type: string;
   statement: string;
   epistemic_status: string;
+  authored_status: string;
+  evidence_role: string | null;
+  fact_name: string | null;
   chunk_id: string | null;
   fact_version_id: string | null;
   quote_excerpt: string | null;
@@ -65,6 +74,10 @@ interface ClaimRow {
 async function loadClaims(pool: Pool, runId: UUID): Promise<VerifiableClaim[]> {
   const { rows } = await pool.query<ClaimRow>(
     `select c.id as claim_id, c.claim_key, c.claim_type, c.statement, c.epistemic_status,
+            coalesce((select to_status from research.claim_status_events e
+                       where e.claim_id = c.id and to_status not in ('CONTRADICTED', 'UNSUPPORTED')
+                       order by seq desc limit 1), c.epistemic_status) as authored_status,
+            ce.evidence_role, fd.name as fact_name,
             ce.chunk_id, ce.fact_version_id, ce.quote_excerpt,
             dc.text_content, s.source_tier,
             coalesce(fv.numeric_value::text, fv.text_value, fv.boolean_value::text,
@@ -81,8 +94,10 @@ async function loadClaims(pool: Pool, runId: UUID): Promise<VerifiableClaim[]> {
        left join evidence.sources s on s.id = d.source_id
        left join evidence.fact_versions fv on fv.id = ce.fact_version_id
        left join evidence.facts f on f.id = fv.fact_id
+       left join evidence.fact_definitions fd on fd.id = f.fact_definition_id
       where c.run_id = $1
-      order by c.created_at, ce.created_at`,
+      -- The ids settle ties: a review replays only when its text is identical.
+      order by c.created_at, c.id, ce.created_at, ce.id`,
     [runId],
   );
 
@@ -96,6 +111,7 @@ async function loadClaims(pool: Pool, runId: UUID): Promise<VerifiableClaim[]> {
         claimType: row.claim_type,
         statement: row.statement,
         status: row.epistemic_status,
+        authoredStatus: row.authored_status,
         evidence: [],
       };
       claims.set(row.claim_id, claim);
@@ -111,6 +127,8 @@ async function loadClaims(pool: Pool, runId: UUID): Promise<VerifiableClaim[]> {
       factUnit: row.fact_unit,
       factCurrency: row.fact_currency,
       periodEnd: row.period_end,
+      factName: row.fact_name,
+      role: row.evidence_role ?? undefined,
     };
     claim.evidence.push(evidence);
   }
@@ -131,15 +149,64 @@ async function loadPassages(pool: Pool, runId: UUID): Promise<string[]> {
   return rows.map((row) => row.text_content);
 }
 
-export async function verifyRun(pool: Pool, runId: UUID): Promise<VerificationResult> {
-  const { rows: runRows } = await pool.query<{ id: string }>(
-    `select id from research.runs where id = $1`,
+export type ReviewOptions = Pick<CallModelInput<unknown>, 'transport' | 'apiKey' | 'anthropicApiKey' | 'cacheOnly'>;
+
+/** Long enough for the model's thinking and a sentence on every claim. */
+const REVIEW_MAX_TOKENS = 16_000;
+
+/**
+ * Has the reviewing model read every claim. All of it or nothing: a batch that
+ * failed fails the verification, because a claim nobody read must not look like
+ * one that passed. The batches that did answer are stored, so trying again pays
+ * only for the one that did not.
+ */
+async function reviewClaims(
+  pool: Pool,
+  runId: UUID,
+  subject: string,
+  claims: readonly VerifiableClaim[],
+  options: ReviewOptions,
+): Promise<CheckResult[]> {
+  const settled = await Promise.allSettled(
+    reviewBatches(claims).map(async (batch) => {
+      const { value, model } = await callModel(pool, {
+        transport: options.transport,
+        apiKey: options.apiKey,
+        anthropicApiKey: options.anthropicApiKey,
+        cacheOnly: options.cacheOnly,
+        task: 'verification',
+        system: REVIEW_SYSTEM,
+        user: renderReview(subject, batch),
+        schema: ReviewSchema,
+        maxTokens: REVIEW_MAX_TOKENS,
+        accept: (review) => void reviewChecks(batch, review, ''),
+        researchRunId: runId,
+      });
+      return reviewChecks(batch, value, model);
+    }),
+  );
+  return settled.flatMap((outcome) => {
+    if (outcome.status === 'rejected') throw outcome.reason;
+    return outcome.value;
+  });
+}
+
+export async function verifyRun(
+  pool: Pool,
+  runId: UUID,
+  options: ReviewOptions = {},
+): Promise<VerificationResult> {
+  const { rows: runRows } = await pool.query<{ subject: string }>(
+    `select coalesce(co.legal_name, r.subject_id::text) as subject
+       from research.runs r left join core.companies co on co.id = r.subject_id
+      where r.id = $1`,
     [runId],
   );
   if (!runRows[0]) throw new VerificationError(`no run with id ${runId}`);
 
   const [claims, passages] = await Promise.all([loadClaims(pool, runId), loadPassages(pool, runId)]);
-  const verdict = verifyClaims(claims, passages);
+  const reviews = await reviewClaims(pool, runId, runRows[0].subject, claims, options);
+  const verdict = verifyClaims(claims, passages, reviews);
 
   const verificationRunId = await inTransaction(pool, async (client) => {
     const id = await openVerificationRun(client, runId, verdict, claims.length);

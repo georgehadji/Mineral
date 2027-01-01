@@ -35,7 +35,7 @@ describe('plain words', () => {
   it('counts short-term investments before saying debt cannot be paid', () => {
     const debt = (values: Partial<Record<FigureCode, number>>) => fourQuestions([], balance(values))[3]!;
     const short = debt({ cash_and_equivalents: 50e6, total_debt: 80e6 });
-    expect([short.tone, short.detail.includes('We have no figure for those')]).toEqual(['none', true]);
+    expect([short.tone, short.detail.includes('These charts have no figure for those')]).toEqual(['none', true]);
     const enough = debt({ cash_and_equivalents: 50e6, short_term_investments: 40e6, total_debt: 80e6 });
     expect([enough.tone, enough.answer]).toEqual(['good', 'Yes, with its investments']);
     expect(debt({ cash_and_equivalents: 50e6, short_term_investments: 10e6, total_debt: 80e6 }).tone).toBe('bad');
@@ -65,6 +65,16 @@ describe('plain words', () => {
     expect(headline('building', years)).toContain('cost more than the business brought in');
     expect(headline('building', years.slice(0, 1))).toContain('paid for its own');
     expect(headline('building', [year(2025, { operating_cash_flow: -2e6 })])).toBe('In 2025 the business used up $2M of cash');
+  });
+
+  it('keeps headlines true for short records, balances and tiny amounts', () => {
+    const years = [
+      year(2024, { net_income: -1e6, cash_and_equivalents: 1e6 }),
+      year(2025, { net_income: -2e6, cash_and_equivalents: 7e6, operating_cash_flow: -20e6, capital_expenditure: 2076 }),
+    ];
+    expect(headline('profit', years)).toBe('It lost money in both years');
+    expect(headline('cash', years)).toBe('Cash in the bank went up: $1M at the end of 2024, $7M at the end of 2025');
+    expect(headline('building', years)).toBe('In 2025 the business used up $20M of cash, with almost no building costs reported');
   });
 
   it('treats a failed check as failed and a new status as not known', () => {

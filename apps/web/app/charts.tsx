@@ -62,7 +62,9 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
   const share = (value: number) => `${(Math.abs(value) / span) * 100}%`;
   const zero = `${((span - top) / span) * 100}%`;
   // One bar a year carries its own figure. Two do not fit theirs, so they get a scale.
-  const mark = series.length > 1 && top > 0 ? roundMark(top) : null;
+  // It marks the longer side of zero, where the bars are.
+  const under = span - top;
+  const mark = series.length < 2 || !values.some(Boolean) ? null : top >= under ? roundMark(top) : -roundMark(under);
   const currency = shown[0] && series.map(({ code }) => shown[0]!.figures[code]?.currency).find(Boolean);
   const legend = series.flatMap((one) =>
     [

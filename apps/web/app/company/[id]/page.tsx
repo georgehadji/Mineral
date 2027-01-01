@@ -20,6 +20,7 @@ import {
   TRUST,
   trustOf,
   verdictWords,
+  yearPhrase,
 } from '../../../lib/plain';
 import { ChartCard, Meter, Parts, Range, Rows, YearColumns, type Series } from '../../charts';
 import { Refusal, Status, Verdict } from '../../ui';
@@ -298,6 +299,8 @@ export default async function CompanyPage({
           <p className="sub">
             Every bar is a figure the company reported to the US stock market regulator. Hover over or
             tap a year for details.
+            {thesis && years.length > 0 &&
+              ` The newest full year here is ${yearPhrase(years.at(-1)!.periodEnd)}. The research above may quote newer reports.`}
           </p>
           <div className="charts">
             {titles.sales && (

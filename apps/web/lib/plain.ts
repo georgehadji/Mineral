@@ -145,7 +145,7 @@ function debt(balance: BalanceView | null): Answer {
     tone: covers ? 'good' : invested ? 'bad' : 'none',
     answer: cashCovers ? 'Yes' : covers ? 'Yes, with its investments' : invested ? 'Not in full' : 'Not from cash alone',
     detail: `On ${when} it held ${has}, against ${cash(owed.value, owed.currency)} of debt.${
-      cashCovers || invested ? '' : ' It may also hold investments it could sell quickly. We have no figure for those.'
+      cashCovers || invested ? '' : ' It may also hold investments it could sell quickly. These charts have no figure for those.'
     }`,
   };
 }
@@ -166,17 +166,20 @@ export function headline(chart: 'sales' | 'profit' | 'building' | 'cash', years:
     if (!first || !final) return null;
     const noun = chart === 'sales' ? 'Sales' : 'Cash in the bank';
     const [from, to] = [first.figures[code]!, final.figures[code]!];
-    if (first === final) return `${noun}: ${cash(to.value, to.currency)} in ${yearPhrase(final.periodEnd)}`;
+    // Sales happen over a year; cash is counted on its last day.
+    const at = (end: string) => (chart === 'sales' ? `in ${yearPhrase(end)}` : `at the end of ${yearLabel(end)}`);
+    if (first === final) return `${noun}: ${cash(to.value, to.currency)} ${at(final.periodEnd)}`;
     const verb = to.value > from.value ? 'went up' : to.value < from.value ? 'went down' : 'ended level';
-    return `${noun} ${verb}: ${cash(from.value, from.currency)} in ${yearPhrase(first.periodEnd)}, ${cash(to.value, to.currency)} in ${yearPhrase(final.periodEnd)}`;
+    return `${noun} ${verb}: ${cash(from.value, from.currency)} ${at(first.periodEnd)}, ${cash(to.value, to.currency)} ${at(final.periodEnd)}`;
   }
   if (chart === 'profit') {
     const shown = having('net_income');
     if (shown.length === 0) return null;
     const won = shown.filter((year) => year.figures.net_income!.value > 0).length;
     if (shown.length === 1) return won ? 'It made a profit' : 'It lost money';
-    if (won === shown.length) return `It made a profit in all ${shown.length} years`;
-    if (won === 0) return `It lost money in all ${shown.length} years`;
+    const every = shown.length === 2 ? 'both years' : `all ${shown.length} years`;
+    if (won === shown.length) return `It made a profit in ${every}`;
+    if (won === 0) return `It lost money in ${every}`;
     return `It made a profit in ${won} of ${shown.length} years`;
   }
   const final = years.findLast((year) => year.figures.operating_cash_flow && year.figures.capital_expenditure);
@@ -188,6 +191,10 @@ export function headline(chart: 'sales' | 'profit' | 'building' | 'cash', years:
   }
   const [came, spent] = [final.figures.operating_cash_flow!.value, final.figures.capital_expenditure!.value];
   const when = yearPhrase(final.periodEnd);
+  // Building too small to see beside the rest is not half of the story.
+  if (came < 0 && spent < -came / 20) {
+    return `In ${when} the business used up ${cash(-came, final.figures.operating_cash_flow!.currency)} of cash, with almost no building costs reported`;
+  }
   if (came < 0) return `In ${when} the business and its building work both used up cash`;
   return came >= spent
     ? `In ${when} the business paid for its own building work`

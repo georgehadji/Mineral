@@ -136,6 +136,8 @@ export interface ValueCheckView {
     source: string;
     /** What the whole business costs at that price, debt included. */
     wholeBusiness: number | null;
+    /** Whether that counts the part of subsidiaries that others own. */
+    countsMinority: boolean;
     /** That price as a multiple of each estimate. */
     toLow: number | null;
     toMiddle: number | null;
@@ -732,7 +734,7 @@ async function loadValuation(pool: Pool, calculationRunId: UUID | null): Promise
 
 async function loadValueCheck(pool: Pool, calculationRunId: UUID): Promise<ValueCheckView | null> {
   const { rows } = await pool.query<{
-    inputs: { price_per_share?: number; price_date?: string; price_source?: string };
+    inputs: { price_per_share?: number; price_date?: string; price_source?: string; minority_interest?: number };
     outputs: { code: string; value: number }[];
   }>(
     `select vc.input_snapshot->'inputs' as inputs, vc.output->'outputs' as outputs
@@ -755,6 +757,7 @@ async function loadValueCheck(pool: Pool, calculationRunId: UUID): Promise<Value
             priceDate,
             source,
             wholeBusiness: found('market_enterprise_value'),
+            countsMinority: Boolean(check.inputs.minority_interest),
             toLow: found('price_to_value_low'),
             toMiddle: found('price_to_value_middle'),
             toHigh: found('price_to_value_high'),

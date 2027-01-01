@@ -448,7 +448,8 @@ export default async function CompanyPage({
                       {market.wholeBusiness === null ? '--' : cash(market.wholeBusiness, valuation.currency)}
                     </p>
                     <p className="sub">
-                      All its shares at {exact(market.price)} {valuation.currency} each, plus its debt, less its
+                      All its shares at {exact(market.price)} {valuation.currency} each, plus its debt
+                      {market.countsMinority && ' and the part of its subsidiaries that others own'}, less its
                       cash. Price of {dateLabel(market.priceDate)}, from{' '}
                       <a href={market.source} rel="noreferrer">{new URL(market.source).hostname}</a>.
                     </p>

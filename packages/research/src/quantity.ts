@@ -78,6 +78,8 @@ const NOT_QUANTITIES: readonly RegExp[] = [
   /(?<=\b(?:19|20)\d{2})[-/]\d{2}\b/g,
   /\b[QH][1-4]\b/g,
   /\b(?:10-[KQ]|8-K|6-K|20-F|40-F|[SF]-[134])\b/gi,
+  // "Kiln 2", "Phase 3", "Customer 1": a name, unless a scale or a unit follows.
+  /\b(?:kiln|phase|stage|unit|train|line|plant|mine|pit|block|zone|area|shaft|furnace|reactor|module|tier|level|step|note|item|customer)\s+\d{1,2}\b(?![.,]\d|\s*(?:-|to\b)?\s*\d|\s*(?:%|per\s?cent|thousand|million|billion|mn|bn|[mkt]\b|kg|tonnes?|(?:metric|short)?\s*tons?))/gi,
 ];
 
 const UNIT_WORDS = (
@@ -167,6 +169,10 @@ const RISE = /\b(?:rose|rises?|risen|increas\w+|grew|grow(?:s|n|th)|gain(?:ed|s)
 const lastMatch = (text: string, pattern: RegExp): number =>
   [...text.matchAll(pattern)].at(-1)?.index ?? -1;
 
+/** "(Loss)/profit before tax": the row can go either way, and its brackets say which. */
+const EITHER_WAY =
+  /\(?\b(?:loss(?:es)?|deficit|outflows?)\)?\s*\/\s*\(?(?:profits?|income|surplus|inflows?|gains?)\b\)?|\(?\b(?:profits?|income|surplus|inflows?|gains?)\)?\s*\/\s*\(?(?:loss(?:es)?|deficit|outflows?)\b\)?/gi;
+
 /** "$1,583 thousand loss": the amount's own word, which outranks any before it. */
 const OWN_WORD = /^\s+(?:(?:net|gross|operating)\s+)?(?:(loss|deficit|outflow)|(profit|surplus|inflow|gain))\b/i;
 
@@ -210,7 +216,7 @@ function read(text: string): Quantity[] {
 
     const start = match.index;
     const stop = start + match[0].length;
-    const before = text.slice(Math.max(end, start - 80), start);
+    const before = text.slice(Math.max(end, start - 80), start).replace(EITHER_WAY, ' ');
     const after = text.slice(stop, stop + 30);
     // Only an amount says which way it points straight after itself. "from a $106
     // thousand profit to a $1,583 thousand loss": the profit is the first one's.

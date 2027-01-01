@@ -40,7 +40,7 @@ export type SourceTier = 1 | 2 | 3 | 4 | 5;
 
 export type FactVersionStatus = 'candidate' | 'promoted' | 'rejected' | 'superseded';
 
-export type ExtractionMethod = 'xbrl' | 'provider' | 'manual' | 'llm' | 'calculated';
+export type ExtractionMethod = 'xbrl' | 'provider' | 'manual' | 'llm' | 'calculated' | 'statement';
 
 export type ModuleKind = 'llm' | 'deterministic' | 'hybrid';
 

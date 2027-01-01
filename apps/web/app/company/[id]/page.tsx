@@ -642,9 +642,8 @@ export default async function CompanyPage({
       />
       {evidence.promotedFacts === 0 && (
         <p className="sub">
-          No financial figures on record. They are read from the XBRL data a company files with the
-          SEC; one that files none there, such as a company listed only outside the US, has none to
-          show until another source is added.
+          No financial figures on record. They are read from the data a company files with the SEC, or
+          from the statements in its annual report once that is added as a PDF.
         </p>
       )}
       {evidence.claimsByStatus.length > 0 && (

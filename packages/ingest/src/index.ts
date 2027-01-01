@@ -13,6 +13,7 @@ export {
   type ParseSubmissionsOptions,
   type FetchedResource,
 } from './edgar.ts';
+export { readStatements, type StatementFigure, type StatementReading } from './statements.ts';
 export {
   XBRL_CONCEPTS,
   FACT_DEFINITIONS,

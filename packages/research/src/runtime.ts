@@ -194,11 +194,11 @@ export type ModuleOutput = z.infer<typeof ModuleOutputSchema>;
 
 /**
  * Minimum quote length, in English letters. A three-word quote matches by
- * accident. A Chinese character says what about three letters do: a discount
- * rate and its value is eleven characters, and is no accident.
+ * accident. A Chinese character says what about four letters do: a discount
+ * rate and its value can be eight characters, and is no accident.
  */
 const MIN_QUOTE_CHARS = 16;
-const lengthOf = (quote: string): number => quote.trim().length + 2 * hanIn(quote);
+const lengthOf = (quote: string): number => quote.trim().length + 3 * hanIn(quote);
 
 export class ModuleOutputError extends Error {
   constructor(message: string) {

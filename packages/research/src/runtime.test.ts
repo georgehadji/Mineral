@@ -125,7 +125,7 @@ describe('module output validation', () => {
   });
 
   it('takes a short Chinese quote, which says as much as a longer English one', () => {
-    expect(fault({ evidence: [{ chunk_id: 'c1', quote: '折现率为：13.22%' }] })).toBeNull();
+    expect(fault({ evidence: [{ chunk_id: 'c1', quote: '折现率13.5%' }] })).toBeNull();
     expect(fault({ evidence: [{ chunk_id: 'c1', quote: '产品价格波动风险' }] })).toBeNull();
     expect(fault({ evidence: [{ chunk_id: 'c1', quote: '折现率' }] })).toMatch(/no usable quote/);
   });

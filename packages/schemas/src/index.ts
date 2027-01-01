@@ -82,7 +82,7 @@ export const FactViewSchema = z.object({
   asOfDate: IsoDateSchema.optional(),
   qualifiers: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
   status: EpistemicStatusSchema,
-  extractionMethod: z.enum(['xbrl', 'provider', 'manual', 'llm', 'calculated']),
+  extractionMethod: z.enum(['xbrl', 'provider', 'manual', 'llm', 'calculated', 'statement']),
   sourceTier: SourceTierSchema,
   source: SourceRefSchema.optional(),
 });

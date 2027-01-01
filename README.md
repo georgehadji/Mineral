@@ -116,8 +116,10 @@ Types: `annual-report`, `half-year-report`, `quarterly-report` (tier 1),
 `presentation` and `other` (tier 2). `--published` is the day it came out, which
 decides the runs that may see it. `--title` and `--url` are optional. The ASX
 does not allow automated downloads from its site, so nothing here fetches them.
-A PDF gives passages to research and cite, not figures: those come only from
-XBRL, so such a company has no charts, ratios or valuation yet. Scanned pages
+An annual report also gives its yearly figures: revenue, profit, cash flow,
+capital expenditure and the balance sheet, in English or Chinese. Fixed rules
+read them, not a model, and a statement that does not add up is left out with
+the reason. `pnpm figures "Lynas"` reads the reports already stored. Scanned pages
 hold no text and are reported.
 
 Filings are stored as immutable document versions addressed by the SHA-256 of

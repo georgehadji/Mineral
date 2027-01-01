@@ -4,6 +4,7 @@ import { sha256 } from '@mineral/ingest';
 import { PDF_EXTRACTOR_VERSION, pdfToText } from '@mineral/ingest/pdf';
 import { createPool } from './client.ts';
 import { describeUnresolved, resolveCompany } from './identity-repository.ts';
+import { ANNUAL_REPORT, describeReadings, recordReportFigures } from './statement-repository.ts';
 import { COMPANY_PRESENTATIONS, COMPANY_REPORTS, ingestDocument } from './ingest-repository.ts';
 
 /**
@@ -94,6 +95,7 @@ try {
       `${company.legalName}  ${type}  ${result.created ? `stored v${result.versionNo}` : 'already stored'}` +
         `  ${read.pages} pages  ${result.chunkCount} chunks  ${result.contentHash.slice(0, 12)}`,
     );
+    if (type === ANNUAL_REPORT) console.log(describeReadings(await recordReportFigures(pool, company.companyId)).join('\n'));
     if (read.emptyPages > 0) console.log(`  ${read.emptyPages} pages had no text: pictures, or scans of print`);
   }
 } finally {

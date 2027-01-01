@@ -11,6 +11,8 @@ describe('the configured cap', () => {
   it('defaults to a dollar and refuses a typo rather than lifting the limit', () => {
     expect(dailySpendCap('')).toBe(1);
     expect(dailySpendCap('0')).toBe(0);
+    expect(dailySpendCap('none')).toBe(Infinity);
+    expect(() => dailySpendCap('Infinity')).toThrow(/MINERAL_DAILY_SPEND_USD/);
     expect(() => dailySpendCap('1$')).toThrow(/MINERAL_DAILY_SPEND_USD/);
   });
 });

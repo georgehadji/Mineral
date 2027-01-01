@@ -23,10 +23,11 @@ export class SpendCapError extends Error {
 
 export function dailySpendCap(raw = process.env.MINERAL_DAILY_SPEND_USD): number {
   if (raw === undefined || raw.trim() === '') return DEFAULT_DAILY_SPEND_USD;
+  if (raw.trim().toLowerCase() === 'none') return Infinity;
   const cap = Number(raw);
-  // A typo must not read as "no limit".
+  // A typo must not read as "no limit", which has its own word.
   if (!Number.isFinite(cap) || cap < 0) {
-    throw new Error(`MINERAL_DAILY_SPEND_USD must be an amount in dollars, not "${raw}"`);
+    throw new Error(`MINERAL_DAILY_SPEND_USD must be an amount in dollars or "none", not "${raw}"`);
   }
   return cap;
 }

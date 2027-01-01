@@ -24,7 +24,7 @@ describe('plain words', () => {
   it('says where a price sits against the estimates, and claims a margin of safety only below the lowest', () => {
     const at = (toLow: number | null, toMiddle: number | null, toHigh: number | null) =>
       priceAgainstValue({
-        price: 1, priceDate: '2026-12-24', source: 'https://example.com', wholeBusiness: 1, impliedGrowth: null,
+        price: 1, priceDate: '2026-12-24', source: 'https://example.com', wholeBusiness: 1, countsMinority: false, impliedGrowth: null,
         toLow, toMiddle, toHigh, marginOfSafety: toLow === null ? null : 1 - toLow,
       });
     expect(at(0.7, 0.4, 0.2)).toMatchObject({ tone: 'good', answer: 'Below every estimate' });

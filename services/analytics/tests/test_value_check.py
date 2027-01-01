@@ -56,3 +56,19 @@ def test_minority_interest_is_part_of_the_price():
 def test_part_of_a_market_value_is_refused():
     with pytest.raises(CalculationError, match="total_debt"):
         run(price_per_share=7.0, shares_outstanding=100.0, cash_and_equivalents=1.0)
+
+
+def test_past_years_are_averaged_after_building_costs():
+    result = calculate(
+        "value_check",
+        {**VALUATION, "yearly_operating_cash_flow": [50, 120], "yearly_capital_expenditure": [200, 20], "year_ends": ["a", "b"]},
+    )
+    assert {o.code: o.value for o in result.outputs}["average_free_cash_flow"] == -25
+    assert result.detail["yearly_free_cash_flow"] == [-150, 100]
+
+
+@pytest.mark.parametrize("came, spent", [([1.0], [1.0]), ([1.0, 2.0], [1.0]), ([1.0, 2.0], None)])
+def test_past_years_that_do_not_pair_up_are_refused(came, spent):
+    given = {"yearly_operating_cash_flow": came} | ({} if spent is None else {"yearly_capital_expenditure": spent})
+    with pytest.raises(CalculationError, match="past years"):
+        run(**given)

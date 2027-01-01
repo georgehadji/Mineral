@@ -23,6 +23,7 @@ import {
   priceAgainstValue,
   siteStatusWords,
   stageWords,
+  startingYear,
   trustGroups,
   trustOf,
   verdictWords,
@@ -36,28 +37,26 @@ import { SubmitButton } from '../../controls';
 import { Confirm, Crumbs, Facts, Glossary, Refusal, Status, statusWord, Table, Verdict } from '../../ui';
 
 const groups = (t: Say): [string, string, string][] => [
-  ['DRIVER', t('What matters most', 'Τι μετράει περισσότερο'), t(
-    'The things that will decide how well this company does.',
-    'Όσα θα κρίνουν πόσο καλά θα πάει η εταιρεία.',
-  )],
-  ['RISK', t('What could go wrong', 'Τι μπορεί να πάει στραβά'), t(
-    'Reasons it could do worse than hoped.',
-    'Λόγοι να πάει χειρότερα από ό,τι ελπίζουν.',
-  )],
-  ['CATALYST', t(
-    'What could change things',
-    'Τι μπορεί να αλλάξει τα πράγματα',
-  ), t(
-    'Events that could move the company up or down.',
-    'Γεγονότα που μπορεί να την ανεβάσουν ή να την κατεβάσουν.',
-  )],
-  ['UNKNOWN', t(
-    'What nobody could tell us',
-    'Τι δεν μπόρεσε να μας πει κανείς',
-  ), t(
-    'Questions its filings leave open.',
-    'Ερωτήματα που οι εκθέσεις της αφήνουν ανοιχτά.',
-  )],
+  [
+    'DRIVER',
+    t('What matters most', 'Τι μετράει περισσότερο'),
+    t('The things that will decide how well this company does.', 'Όσα θα κρίνουν πόσο καλά θα πάει η εταιρεία.'),
+  ],
+  [
+    'RISK',
+    t('What could go wrong', 'Τι μπορεί να πάει στραβά'),
+    t('Reasons it could do worse than hoped.', 'Λόγοι να πάει χειρότερα από ό,τι ελπίζουν.'),
+  ],
+  [
+    'CATALYST',
+    t('What could change things', 'Τι μπορεί να αλλάξει τα πράγματα'),
+    t('Events that could move the company up or down.', 'Γεγονότα που μπορεί να την ανεβάσουν ή να την κατεβάσουν.'),
+  ],
+  [
+    'UNKNOWN',
+    t('What nobody could tell us', 'Τι δεν μπόρεσε να μας πει κανείς'),
+    t('Questions its filings leave open.', 'Ερωτήματα που οι εκθέσεις της αφήνουν ανοιχτά.'),
+  ],
 ];
 
 const salesSeries = (t: Say): Series[] => [{ code: 'revenue', label: t('Sales', 'Πωλήσεις'), tone: 'violet' }];
@@ -67,6 +66,14 @@ const profitSeries = (t: Say): Series[] => [
 const buildingSeries = (t: Say): Series[] => [
   { code: 'operating_cash_flow', label: t('Cash from the business', 'Μετρητά από τη δραστηριότητα'), tone: 'violet' },
   { code: 'capital_expenditure', label: t('Spent on building', 'Έξοδα για έργα'), tone: 'ochre' },
+];
+const leftOverSeries = (t: Say): Series[] => [
+  {
+    code: 'free_cash_flow',
+    label: t('Left over', 'Περίσσεψαν'),
+    tone: 'violet',
+    below: { tone: 'loss', label: t('Shortfall', 'Έλειψαν') },
+  },
 ];
 const savingsSeries = (t: Say): Series[] => [
   { code: 'cash_and_equivalents', label: t('Cash', 'Μετρητά'), tone: 'teal' },
@@ -191,6 +198,8 @@ export default async function CompanyPage({
   const market = valuation?.check?.market ?? null;
   const against = market && priceAgainstValue(market, lang);
   const assumedGrowth = assumptions.find(({ code, inScenario }) => code === 'growth_rate' && inScenario)?.value ?? null;
+  const past = valuation?.check?.pastYears ?? null;
+  const typical = past && startingYear(past, valuation!.currency, lang);
   const shortYear = livesOnOutsideMoney(years, lang);
   const reasons = groups(t).map(([type, label, hint]) => ({
     label,
@@ -583,6 +592,33 @@ export default async function CompanyPage({
                 )}
               </p>
             )}
+            {past && typical && (
+              <>
+                <h3 className="apart">{t('Was the starting year a normal one?', 'Ήταν συνηθισμένη η χρονιά από την οποία ξεκινάει;')}</h3>
+                <p className="lead">
+                  {t('The estimate starts from one year:', 'Η εκτίμηση ξεκινάει από μία χρονιά:')}{' '}
+                  {yearPhrase(past.years.at(-1)!.periodEnd, lang)}. {typical.detail}
+                </p>
+                <div className="charts">
+                  <ChartCard
+                    title={typical.title}
+                    meaning={t(
+                      'Cash from day-to-day business, less what it spent on mines, plants and machines.',
+                      'Μετρητά από την καθημερινή δραστηριότητα, μείον όσα ξόδεψε για ορυχεία, εργοστάσια και μηχανήματα.',
+                    )}
+                  >
+                    <YearColumns
+                      years={past.years.map(({ periodEnd, value }) => ({
+                        periodStart: periodEnd,
+                        periodEnd,
+                        figures: { free_cash_flow: { value, currency: valuation.currency, sourceDocumentVersionId: null } },
+                      }))}
+                      series={leftOverSeries(t)}
+                    />
+                  </ChartCard>
+                </div>
+              </>
+            )}
             <h3 className="apart">{t('Is the price below the value?', 'Είναι η τιμή κάτω από την αξία;')}</h3>
             {market ? (
               <>
@@ -599,8 +635,8 @@ export default async function CompanyPage({
                     </p>
                     <p className="sub">
                       {t(
-                        `All its shares at ${exact(market.price, lang)} ${valuation.currency} each, plus its debt, less its cash. Price of ${dateLabel(market.priceDate, lang)}, from`,
-                        `Όλες οι μετοχές της προς ${exact(market.price, lang)} ${valuation.currency}, συν το χρέος, μείον τα μετρητά της. Τιμή στις ${dateLabel(market.priceDate, lang)}, από`,
+                        `All its shares at ${exact(market.price, lang)} ${valuation.currency} each, plus its debt${market.countsMinority ? ' and the part of its subsidiaries that others own' : ''}, less its cash. Price of ${dateLabel(market.priceDate, lang)}, from`,
+                        `Όλες οι μετοχές της προς ${exact(market.price, lang)} ${valuation.currency}, συν το χρέος${market.countsMinority ? ' και το μερίδιο που έχουν άλλοι στις θυγατρικές της' : ''}, μείον τα μετρητά της. Τιμή στις ${dateLabel(market.priceDate, lang)}, από`,
                       )}{' '}
                       <a href={market.source} rel="noreferrer">{new URL(market.source).hostname}</a>.
                     </p>

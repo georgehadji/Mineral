@@ -386,6 +386,51 @@ export function priceAgainstValue(
   };
 }
 
+/** Whether the year an estimate starts from was like the ones before it. */
+export function startingYear(
+  { years, start, average }: NonNullable<ValueCheckView['pastYears']>,
+  currency: string | null,
+  lang: Lang,
+): { title: string; detail: string } {
+  const t = sayIn(lang);
+  const title =
+    start > average
+      ? t('The starting year was above average', 'Η χρονιά αυτή ήταν πάνω από τον μέσο όρο')
+      : start < average
+        ? t('The starting year was below average', 'Η χρονιά αυτή ήταν κάτω από τον μέσο όρο')
+        : t('The starting year was an average one', 'Η χρονιά αυτή ήταν στον μέσο όρο');
+  const amount = cash(Math.abs(average), currency, lang);
+  const over = t(
+    `Over these ${years.length} years it ${average < 0 ? 'fell short by' : 'had'} ${amount} a year${average < 0 ? '' : ' left over'} on average.`,
+    `Σε αυτές τις ${years.length} χρονιές ${average < 0 ? 'της έλειπαν' : 'της περίσσευαν'} κατά μέσο όρο ${amount} τον χρόνο.`,
+  );
+  const so =
+    average <= 0
+      ? t(
+          ' Starting from that average, there would be no estimate at all.',
+          ' Αν ξεκινούσε από αυτόν τον μέσο όρο, δεν θα υπήρχε καθόλου εκτίμηση.',
+        )
+      : start > average
+        ? t(
+            ' Starting from that average, the estimate would be lower.',
+            ' Αν ξεκινούσε από αυτόν τον μέσο όρο, η εκτίμηση θα ήταν χαμηλότερη.',
+          )
+        : start < average
+          ? t(
+              ' Starting from that average, the estimate would be higher.',
+              ' Αν ξεκινούσε από αυτόν τον μέσο όρο, η εκτίμηση θα ήταν υψηλότερη.',
+            )
+          : '';
+  const few =
+    years.length < 5
+      ? t(
+          ` With only ${years.length} years on record, that says little about a normal year.`,
+          ` Με μόνο ${years.length} χρονιές στα στοιχεία μας, αυτό λέει λίγα για μια συνηθισμένη χρονιά.`,
+        )
+      : '';
+  return { title, detail: over + so + few };
+}
+
 /** Whether the newest year with both figures spent more on building than the business brought in. */
 export function livesOnOutsideMoney(years: readonly FiscalYearView[], lang: Lang): string | null {
   const final = years.findLast((year) => year.figures.operating_cash_flow && year.figures.capital_expenditure);

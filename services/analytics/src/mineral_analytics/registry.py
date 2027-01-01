@@ -285,13 +285,32 @@ def _fcf_yield(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, Any]]
 
 #: The four figures that turn a share price into a price for the whole business.
 _MARKET = ("price_per_share", "shares_outstanding", "total_debt", "cash_and_equivalents")
+#: One figure a year, oldest first, up to the year the valuation starts from.
+_HISTORY = ("yearly_operating_cash_flow", "yearly_capital_expenditure")
+
+
+def _past_years(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, Any]]:
+    """Free cash flow of each year given and its average: was the base year typical?"""
+    if not any(key in values for key in _HISTORY):
+        return [], {}
+    if not all(key in values for key in _HISTORY):
+        raise CalculationError(f"past years need both {' and '.join(_HISTORY)}")
+    came, spent = (_rates(values, key) for key in _HISTORY)
+    if len(came) != len(spent) or len(came) < 2:
+        raise CalculationError("past years need the same two or more years of both figures")
+    flows = [ratios.free_cash_flow(one, other) for one, other in zip(came, spent)]
+    average = Output(
+        "average_free_cash_flow", "Average yearly free cash flow", sum(flows) / len(flows), CURRENCY, _HISTORY
+    )
+    return [average], {"yearly_free_cash_flow": flows}
 
 
 def _value_check(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, Any], list[tuple[str, str]]]:
     """A stored valuation, and what the market pays for the same business.
 
-    Two questions about one valuation. How much of it lies beyond the years it
-    projects, which needs no price; and, given one, how the price compares with
+    Three questions about one valuation. How much of it lies beyond the years it
+    projects, and whether the year it starts from was typical, which need no
+    price; and, given one, how the price compares with
     each case and what growth it takes for granted. Both sides are the whole
     business before debt, so debt is never counted on one side alone.
     """
@@ -311,9 +330,11 @@ def _value_check(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, Any
             sources,
         )
     ]
+    averaged, detail = _past_years(values)
+    outputs += averaged
     given = [key for key in _MARKET if key in values]
     if not given:
-        return outputs, {}, []
+        return outputs, detail, []
     if len(given) < len(_MARKET):
         raise CalculationError(f"a market value also needs {', '.join(k for k in _MARKET if k not in values)}")
 
@@ -329,7 +350,7 @@ def _value_check(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, Any
         Output("market_enterprise_value", "Market value of the whole business", paid, CURRENCY, bridge),
     ]
     if paid <= 0:
-        return outputs, {}, [("price_to_value", "the market value is no more than the spare cash")]
+        return outputs, detail, [("price_to_value", "the market value is no more than the spare cash")]
 
     estimates = [("middle", valued.enterprise_value, sources)]
     estimates += [(c, _num(values, f"value_{c}"), (f"value_{c}",)) for c in ("low", "high") if f"value_{c}" in values]
@@ -358,7 +379,7 @@ def _value_check(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, Any
     try:
         growth = reverse_dcf(paid, flow, len(growth_rates), discount_rate, terminal_growth)
     except CalculationError as error:
-        return outputs, {}, [("implied_growth_rate", str(error))]
+        return outputs, detail, [("implied_growth_rate", str(error))]
     outputs.append(
         Output(
             "implied_growth_rate",
@@ -368,7 +389,7 @@ def _value_check(values: Mapping[str, Any]) -> tuple[list[Output], dict[str, Any
             bridge + sources,
         )
     )
-    return outputs, {}, []
+    return outputs, detail, []
 
 
 _RATIO_INPUTS = tuple(
@@ -401,8 +422,8 @@ METHODS: dict[str, Method] = {
     "value_check": Method(
         "dcf",
         ("base_cash_flow", "growth_rates", "discount_rate", "terminal_growth"),
-        # The date and the source are labels: they say where the price came from.
-        _MARKET + ("minority_interest", "value_low", "value_high", "price_date", "price_source"),
+        # Dates and the source are labels: they say what a figure is of, and where it came from.
+        _MARKET + _HISTORY + ("year_ends", "minority_interest", "value_low", "value_high", "price_date", "price_source"),
         _value_check,
     ),
     "concentration": Method("concentration", ("quantities",), ("labels", "top_n"), _concentration),

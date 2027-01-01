@@ -620,6 +620,9 @@ footer a {
 h3.apart {
   margin-top: 56px;
 }
+h3.apart + .lead {
+  margin-top: 12px;
+}
 .answer {
   font-family: var(--slab);
   font-size: var(--title);

@@ -1,6 +1,9 @@
 /** Stands in for POST /calc/value_check in the suites that stub the engine. */
 export function valueCheckReply(inputs: Record<string, unknown>, currency: string) {
   const from = ['base_cash_flow'];
+  const history = ['yearly_operating_cash_flow', 'yearly_capital_expenditure'];
+  const [came, spent] = history.map((key) => inputs[key] as number[] | undefined);
+  const yearly = came && spent && came.map((value, i) => value - spent[i]!);
   const priced = 'price_per_share' in inputs;
   return {
     method: 'value_check',
@@ -10,6 +13,17 @@ export function valueCheckReply(inputs: Record<string, unknown>, currency: strin
     inputs,
     outputs: [
       { code: 'later_years_share', name: 'Later years', value: 0.7, unit: 'ratio', inputs: from },
+      ...(yearly
+        ? [
+            {
+              code: 'average_free_cash_flow',
+              name: 'Average',
+              value: yearly.reduce((sum, value) => sum + value, 0) / yearly.length,
+              unit: currency,
+              inputs: history,
+            },
+          ]
+        : []),
       ...(priced
         ? [
             {
@@ -25,6 +39,6 @@ export function valueCheckReply(inputs: Record<string, unknown>, currency: strin
           ]
         : []),
     ],
-    detail: {},
+    detail: yearly ? { yearly_free_cash_flow: yearly } : {},
   };
 }

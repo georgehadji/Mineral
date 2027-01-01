@@ -1,8 +1,9 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import {
   COMPANY_FACTS_DOCUMENT_TYPE,
   EXTRACTOR_VERSION,
   companyFactsHistory,
+  proxyFigures,
   type XbrlFactCandidate,
 } from '@mineral/ingest';
 import type { UUID } from '@mineral/domain';
@@ -13,7 +14,7 @@ import { ingestXbrlFacts } from './ingest-repository.ts';
  * What earlier versions of this code left in a database, found and where it can
  * be done without a judgement, put right.
  *
- * Only two of these write. A run, a thesis or a valuation is a record of what
+ * Only three of these write. A run, a thesis or a valuation is a record of what
  * was concluded at the time, so a wrong one is reported and answered with a new
  * one rather than edited.
  */
@@ -62,6 +63,7 @@ interface StoredFacts {
   legalName: string;
   versionId: UUID;
   candidates: XbrlFactCandidate[];
+  proxies: XbrlFactCandidate[];
 }
 
 /** Every value each filer's stored company facts give, with its filing date. */
@@ -87,7 +89,44 @@ async function storedCompanyFacts(pool: Pool): Promise<StoredFacts[]> {
     versionId: row.version_id,
     // The same start `pnpm ingest` uses, so this adds no figure it would not.
     candidates: companyFactsHistory(JSON.parse(row.raw_text), { since: '2019-01-01' }),
+    proxies: proxyFigures(JSON.parse(row.raw_text), { since: '2019-01-01' }),
   }));
+}
+
+/** Standing revisions that came from a proxy statement and from no filing of accounts. */
+async function fromProxies(db: Pool | PoolClient, facts: StoredFacts) {
+  const key = (c: XbrlFactCandidate) =>
+    [c.code, c.periodStart ?? '', c.periodEnd ?? '', c.asOfDate ?? '', c.value, c.filedAt].join('|');
+  const filed = new Set(facts.candidates.map(key));
+  const suspects = facts.proxies.filter((candidate) => !filed.has(key(candidate)));
+  if (suspects.length === 0) return [];
+  const { rows } = await db.query<{ version_id: UUID; fact_id: UUID; line: string }>(
+    `select distinct fv.id as version_id, f.id as fact_id,
+            format('%s: %s %s, %s (%s)', $2::text, s.code, coalesce(s.period_end, s.as_of_date),
+                   trim_scale(fv.numeric_value), fv.status) as line
+       from jsonb_to_recordset($3::jsonb) as s(code text, period_start date, period_end date,
+                                               as_of_date date, value numeric, filed date)
+       join evidence.fact_definitions fd on fd.code = s.code
+       join evidence.facts f on f.fact_definition_id = fd.id and f.entity_id = $1
+        and f.period_start is not distinct from s.period_start
+        and f.period_end is not distinct from s.period_end
+        and f.as_of_date is not distinct from s.as_of_date
+       join evidence.fact_versions fv on fv.fact_id = f.id and fv.extraction_method = 'xbrl'
+        and fv.status in ('promoted', 'superseded') and fv.known_at = s.filed
+        and fv.numeric_value = s.value
+      order by line`,
+    [
+      facts.companyId,
+      facts.legalName,
+      JSON.stringify(
+        suspects.map((c) => ({
+          code: c.code, period_start: c.periodStart, period_end: c.periodEnd,
+          as_of_date: c.asOfDate, value: c.value, filed: c.filedAt,
+        })),
+      ),
+    ],
+  );
+  return rows;
 }
 
 /** How many of those values are not on record under the day they were filed. */
@@ -116,6 +155,65 @@ async function unrecorded(pool: Pool, facts: StoredFacts): Promise<number> {
 }
 
 export const REPAIRS: readonly Repair[] = [
+  {
+    code: 'proxies',
+    finding: 'figures read from a proxy statement, which is no financial statement',
+    remedy:
+      'pnpm repair --apply withdraws them and what was computed from them, and puts back what the accounts said',
+    async find(pool) {
+      const found: string[] = [];
+      for (const facts of await storedCompanyFacts(pool)) {
+        found.push(...(await fromProxies(pool, facts)).map((row) => row.line));
+      }
+      return found;
+    },
+    async apply(pool) {
+      const filers = await storedCompanyFacts(pool);
+      return inTransaction(pool, async (client) => {
+        const wrong: UUID[] = [];
+        for (const facts of filers) {
+          wrong.push(...(await fromProxies(client, facts)).map((row) => row.version_id));
+        }
+        const { rows } = await client.query<{ id: UUID; fact_id: UUID; reported: boolean }>(
+          `with recursive tainted(id) as (
+             select unnest($1::uuid[])
+             union
+             select d.derived_fact_version_id
+               from tainted t join evidence.fact_derivations d on d.input_fact_version_id = t.id
+           )
+           select fv.id, fv.fact_id, fv.extraction_method = 'xbrl' as reported
+             from tainted t join evidence.fact_versions fv on fv.id = t.id
+            where fv.status in ('promoted', 'superseded')`,
+          [wrong],
+        );
+        const ids = rows.map((row) => row.id);
+        await client.query(
+          `update evidence.facts set current_version_id = null where current_version_id = any($1::uuid[])`,
+          [ids],
+        );
+        await client.query(
+          `update evidence.fact_versions
+              set status = 'rejected', effective_to = coalesce(effective_to, now())
+            where id = any($1::uuid[])`,
+          [ids],
+        );
+        // What the accounts said last stands again. A ratio is computed again instead.
+        const standing = await client.query<{ id: UUID }>(
+          `select distinct on (fv.fact_id) fv.id
+             from evidence.fact_versions fv join evidence.facts f on f.id = fv.fact_id
+            where f.id = any($1::uuid[]) and f.current_version_id is null and fv.status = 'superseded'
+            order by fv.fact_id, fv.known_at desc nulls last, fv.version_no desc`,
+          [rows.filter((row) => row.reported).map((row) => row.fact_id)],
+        );
+        for (const { id } of standing.rows) {
+          await client.query(`update evidence.fact_versions set effective_to = null where id = $1`, [id]);
+          await client.query(`select evidence.promote_fact_version($1, 'system')`, [id]);
+        }
+        const computed = rows.filter((row) => !row.reported).length;
+        return `${ids.length - computed} figures and ${computed} computed from them withdrawn, ${standing.rows.length} put back`;
+      });
+    },
+  },
   {
     code: 'facts',
     finding: 'filers with values missing, or not dated by the filing that first carried them',

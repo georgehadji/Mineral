@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { COMPANY_FACTS_DOCUMENT_TYPE } from '@mineral/ingest';
+import { COMPANY_FACTS_DOCUMENT_TYPE, companyFactsHistory } from '@mineral/ingest';
 import { createPool, type Pool } from './client.ts';
-import { ingestDocument } from './ingest-repository.ts';
+import { ingestDocument, ingestXbrlFacts } from './ingest-repository.ts';
 import { REPAIRS } from './repair.ts';
 
 const url = process.env.DATABASE_URL;
@@ -78,6 +78,53 @@ describe.skipIf(!url)('repairing stored data', () => {
       { value: 100, known_at: '2024-02-20', status: 'superseded' },
       { value: 90, known_at: '2025-02-20', status: 'promoted' },
     ]);
+  });
+
+  it('withdraws what a proxy statement replaced, and puts the accounts back', async () => {
+    // As it was stored before proxies were told apart: in thousands, and last.
+    const period = { start: '2024-01-01', end: '2024-12-31', fy: 2024, fp: 'FY' };
+    const filed = { ...period, val: -85_634_000, accn: `${name}-3`, form: '10-K', filed: '2025-02-26' };
+    const proxy = { ...period, val: -86_111, accn: `${name}-4`, form: 'DEF 14A', filed: '2025-04-17' };
+    const payload = (entries: object[]) =>
+      JSON.stringify({ facts: { 'us-gaap': { NetIncomeLoss: { units: { USD: entries } } } } });
+    const stored = await ingestDocument(pool, {
+      externalId: `companyfacts-${name}`,
+      documentType: COMPANY_FACTS_DOCUMENT_TYPE,
+      title: name,
+      content: payload([filed, proxy]),
+      mimeType: 'application/json',
+      chunk: false,
+      subjectEntityId: companyId,
+    });
+    await ingestXbrlFacts(pool, {
+      companyEntityId: companyId,
+      candidates: companyFactsHistory(JSON.parse(payload([filed, { ...proxy, form: '10-K' }]))),
+      fallbackDocumentVersionId: stored.documentVersionId,
+    });
+
+    const mine = async () => (await repair('proxies').find(pool)).filter((line) => line.startsWith(name));
+    expect(await mine()).toEqual([`${name}: net_income 2024-12-31, -86111 (promoted)`]);
+    await repair('proxies').apply!(pool);
+    expect(await mine()).toEqual([]);
+
+    const { rows } = await pool.query(
+      `select fv.numeric_value::float8 as value, fv.status, fv.id = f.current_version_id as current
+         from evidence.facts f join evidence.fact_versions fv on fv.fact_id = f.id
+        where f.entity_id = $1 and f.period_end = '2024-12-31' order by fv.known_at`,
+      [companyId],
+    );
+    expect(rows).toEqual([
+      { value: -85_634_000, status: 'promoted', current: true },
+      { value: -86_111, status: 'rejected', current: false },
+    ]);
+
+    // Reading the same company facts again changes nothing.
+    const again = await ingestXbrlFacts(pool, {
+      companyEntityId: companyId,
+      candidates: companyFactsHistory(JSON.parse(payload([filed, proxy]))),
+      fallbackDocumentVersionId: stored.documentVersionId,
+    });
+    expect(again).toMatchObject({ promoted: 0, unchanged: 1, historical: 0 });
   });
 
   it('runs every report', async () => {

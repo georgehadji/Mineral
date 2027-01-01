@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { companyFactsHistory, FACT_DEFINITIONS, parseCompanyFacts } from './companyfacts.ts';
+import { companyFactsHistory, FACT_DEFINITIONS, parseCompanyFacts, proxyFigures } from './companyfacts.ts';
 
 const entry = (over: Record<string, unknown>) => ({
   accn: '0001801368-25-000004',
@@ -30,6 +30,23 @@ describe('parseCompanyFacts', () => {
     });
     expect(revenue?.asOfDate).toBeUndefined();
     expect(parsed.find((p) => p.code === 'total_assets')).toMatchObject({ asOfDate: '2024-12-31' });
+  });
+
+  it('does not take net income from a proxy statement, however late it was filed', () => {
+    // Energy Fuels' shape: a pay-versus-performance table tagged in thousands.
+    const year = { start: '2025-01-01', end: '2025-12-31' };
+    const json = facts({
+      NetIncomeLoss: {
+        units: {
+          USD: [
+            entry({ ...year, val: -85634000, filed: '2026-02-26' }),
+            entry({ ...year, val: -86111, filed: '2026-04-17', form: 'DEF 14A' }),
+          ],
+        },
+      },
+    });
+    expect(companyFactsHistory(json).map((p) => p.value)).toEqual([-85634000]);
+    expect(proxyFigures(json).map((p) => p.value)).toEqual([-86111]);
   });
 
   it('follows capex to the concept a filer moved it to', () => {

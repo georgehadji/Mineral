@@ -18,6 +18,7 @@ export {
   FACT_DEFINITIONS,
   companyFactsHistory,
   parseCompanyFacts,
+  proxyFigures,
   type XbrlConcept,
   type XbrlFactCandidate,
   type FactDefinition,

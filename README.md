@@ -478,9 +478,9 @@ pnpm repair
 ```
 
 Lists what earlier versions of this code left behind: figures without the day
-they became known, ratios over a negative denominator, filings read by an older
+they became known, figures read from a proxy statement, ratios over a negative denominator, filings read by an older
 extractor, valuations over replaced figures, theses from before the fixes. It
-changes nothing until `--apply`, which makes the two repairs that need no
+changes nothing until `--apply`, which makes the three repairs that need no
 judgement and no download. Back the database up first.
 
 ## Evals

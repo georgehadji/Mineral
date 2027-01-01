@@ -580,7 +580,7 @@ describe.skipIf(!url)('the decision layer', () => {
       (await pool.query(`select id from valuation.calculation_runs where subject_id = $1 and method = 'value_check'`, [companyId])).rowCount;
 
     const first = await decided('2026-08-10');
-    expect(await check()).toEqual({ laterYearsShare: 0.7, market: null });
+    expect(await check()).toEqual({ laterYearsShare: 0.7, pastYears: null, market: null });
 
     const market = {
       currency: 'USD', price_per_share: 10, shares_outstanding: 200e6, total_debt: 50e6,
@@ -800,6 +800,26 @@ describe.skipIf(!url)('the decision layer', () => {
 
     expect(stubbed.dcf().net_debt).toBe(180_000_000);
     expect(await netDebtOnRecord()).toBe(780_000_000);
+  });
+
+  it('shows past years beside a valuation, and more of them once an older report fills a gap', async () => {
+    const check = async () => {
+      const valuation = (await companyPage(pool, companyId))!.valuation!;
+      await checkValue(pool, { calculationRunId: valuation.calculationRunId, calc: engine().calc });
+      return (await companyPage(pool, companyId))!.valuation!.check!.pastYears;
+    };
+    // 2027 has no building costs on file, so 2028 stands alone.
+    expect(await check()).toBeNull();
+
+    await plantFacts([['capital_expenditure', 150_000_000]], 2027);
+    expect(await check()).toMatchObject({
+      years: [
+        { periodEnd: '2026-12-31', value: 60_000_000 },
+        { periodEnd: '2027-12-31', value: -30_000_000 },
+        { periodEnd: '2028-12-31', value: 10_000_000 },
+      ],
+      average: 40_000_000 / 3,
+    });
   });
 
   it('values nothing on assumptions an earlier run had approved', async () => {

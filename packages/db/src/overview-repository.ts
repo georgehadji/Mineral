@@ -32,7 +32,8 @@ export interface FigureView {
   currency: string | null;
   sourceDocumentVersionId: UUID | null;
 }
-export type Figures = Partial<Record<FigureCode, FigureView>>;
+/** Free cash flow is never read off a filing here; the engine works it out. */
+export type Figures = Partial<Record<FigureCode | 'free_cash_flow', FigureView>>;
 
 export interface FiscalYearView {
   periodStart: string;
@@ -128,7 +129,7 @@ export function latestBalance(rows: readonly FigureRow[]): BalanceView | null {
   return asOfDate ? { asOfDate, figures: balanceOn(rows, asOfDate) } : null;
 }
 
-async function loadFigures(pool: Pool, companyId: UUID): Promise<FigureRow[]> {
+export async function loadFigures(pool: Pool, companyId: UUID): Promise<FigureRow[]> {
   const { rows } = await pool.query<FigureRow>(
     `select fd.code, fv.numeric_value::float8 as value, trim(fv.currency) as currency,
             fv.source_document_version_id as "sourceDocumentVersionId",

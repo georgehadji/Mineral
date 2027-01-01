@@ -342,8 +342,11 @@ They are not facts and no research run sees them. A new valuation is checked
 against the price typed last. Needs `pnpm analytics`; calls no model.
 
 Without a price, `value_check` still records how much of the estimate lies
-beyond the years it projects. `pnpm decide "<company>"` adds that to a
-valuation from before the method existed.
+beyond the years it projects, and the free cash flow of up to five years ending
+with the one the estimate starts from, with its average. That average is never
+the starting point itself: miners build in bursts, and the average of a few
+years is often below zero. `pnpm decide "<company>"` adds both to an older
+valuation, and picks up years from annual reports loaded since.
 
 ## Decisions
 

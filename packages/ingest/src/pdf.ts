@@ -233,9 +233,13 @@ export function pageLines(items: readonly Glyphs[]): string[] {
 }
 
 const EDGE = 3;
-/** A header or footer as it repeats: the same words round another page number. */
+/**
+ * A header or footer as it repeats: the same words round another page number.
+ * Null for a line that holds a figure or says what the figures are in, which is
+ * worth its place on every page: a statement without its currency is misread.
+ */
 const furnitureKey = (line: string): string | null =>
-  /[$%\u20ac\u00a3]|\d[.,]\d|'000|million/i.test(line)
+  /[$%\u20ac\u00a3]|\d[.,]\d|'000|million|thousand|dollar|euros|sterling/i.test(line)
     ? null
     : (line.match(/\d+/g) ?? []).length > 2
       ? line
@@ -245,12 +249,15 @@ const furnitureKey = (line: string): string | null =>
  * Drops what a report prints at the edge of every page. Left in, it lands in
  * the middle of any sentence that runs over the break. Its first appearance
  * stays, since it may say what currency a report is in. A lone number goes only
- * where it counts the pages, since it could be the last cell of a table.
+ * where it counts the pages, since it could be the last cell of a table. Some
+ * reports print it twice in one place, and page 69 then reads 6969.
  */
 export function dropFurniture(pages: readonly string[][]): string[][] {
   const seen = new Map<string, number>();
   const keyOf = (line: string, page: number): string | null =>
-    /^\d{1,4}$/.test(line) ? `page ${Number(line) - page}` : furnitureKey(line);
+    /^\d{1,4}$|^(\d{2,3})\1$/.test(line)
+      ? `page ${Number(line.replace(/^(\d{2,3})\1$/, '$1')) - page}`
+      : furnitureKey(line);
   const edges = (lines: readonly string[]) =>
     lines.map((_, i) => i).filter((i) => i < EDGE || i >= lines.length - EDGE);
 

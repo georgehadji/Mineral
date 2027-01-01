@@ -111,6 +111,16 @@ describe('dropFurniture', () => {
       ['Mines owned', '45'],
     ]);
   });
+
+  it('keeps the currency line on every page, and drops a page number printed twice', () => {
+    const currency = 'Expressed in US dollars';
+    const pages = ['Loss', 'Cash flows', 'Equity', 'Notes'].map((title, i) => [
+      title, currency, `Body ${'abcd'[i]}`, `More ${'efgh'[i]}`, `And ${'ijkl'[i]}`, `${i + 69}${i + 69}`,
+    ]);
+    const kept = dropFurniture(pages);
+    expect(kept.every((lines) => lines[1] === currency)).toBe(true);
+    expect(kept.flat().filter((line) => /^\d+$/.test(line))).toEqual([]);
+  });
 });
 
 /** The least that is a PDF. The reader rebuilds the missing cross-reference table. */

@@ -492,7 +492,9 @@ describe.skipIf(!url)('the module runtime', () => {
             },
           ],
         },
-      ]);
+        // And a site resting on a claim that was never made, as one answer for
+        // USA Rare Earth had. It costs the site, not the module.
+      ], [{ name: 'Orphan Plant', stage_code: 'mining', source_claim_key: 'never_made' }]);
     };
 
     const result = await runResearch(pool, {
@@ -511,6 +513,7 @@ describe.skipIf(!url)('the module runtime', () => {
     const profile = result.modules.find((module) => module.code === 'company_profile')!;
     expect(profile.status).toBe('completed');
     expect(profile.rejected?.[0]?.reason).toMatch(/quotes text that is not in chunk/);
+    expect(profile.rejected?.[1]?.reason).toMatch(/facility Orphan Plant dropped: claim never_made/);
 
     // The gate itself is unmoved: nothing miscited reaches the table.
     const { rows } = await pool.query<{ count: string }>(

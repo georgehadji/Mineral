@@ -311,7 +311,8 @@ function checkCitations(
   // What rested on a dropped claim goes with it. An assumption or a site whose
   // finding was thrown away is exactly the orphan the source_claim_key exists
   // to make impossible. An assumption may also rest on a finding the module was
-  // given, which is stored already; a site may not (see validateOutput).
+  // given, which is stored already; a site may not, because one the module did not
+  // itself assert is a site nothing in this run cited.
   const surviving = new Set(claims.map((claim) => claim.claim_key));
   const assumptions = output.assumptions.filter((proposal) => {
     if (surviving.has(proposal.source_claim_key) || upstream.has(proposal.source_claim_key)) return true;
@@ -325,7 +326,7 @@ function checkCitations(
     if (surviving.has(facility.source_claim_key)) return true;
     rejected.push({
       claimKey: facility.source_claim_key,
-      reason: `${code}: facility ${facility.name} dropped with the claim it rested on`,
+      reason: `${code}: facility ${facility.name} dropped: claim ${facility.source_claim_key} is not among the claims kept`,
     });
     return false;
   });

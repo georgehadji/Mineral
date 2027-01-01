@@ -65,17 +65,15 @@ export interface ResearchContext {
  */
 export const ASSERTABLE_STATUSES = ['DERIVED', 'INFERRED', 'HYPOTHESIS', 'UNKNOWN'] as const;
 
+/**
+ * A handle is shown as [chunk 7], and a model sometimes writes the 7 as a
+ * number. It names the same passage, and refusing it cost USA Rare Earth a run.
+ */
+const handle = () => z.coerce.string().nullable().default(null);
+
 export const EvidenceRefSchema = z.object({
-  chunk_id: z
-    .string()
-    .nullable()
-    .default(null)
-    .describe('handle of the chunk this comes from: the number shown in [chunk N], on its own'),
-  fact_version_id: z
-    .string()
-    .nullable()
-    .default(null)
-    .describe('handle of the figure this comes from: the number shown in [figure N], on its own'),
+  chunk_id: handle().describe('handle of the chunk this comes from: the number shown in [chunk N], on its own'),
+  fact_version_id: handle().describe('handle of the figure this comes from: the number shown in [figure N], on its own'),
   quote: z
     .string()
     .nullable()
@@ -258,10 +256,8 @@ export function validateOutput(code: string, output: ModuleOutput): ModuleOutput
     codes.add(assumption.code);
   }
 
-  // A facility is a claim restated as data, so the claim has to be in this same
-  // output. Unlike an assumption's source claim, which may be a finding from an
-  // earlier module, a site the module did not itself assert is a site nothing
-  // in this run cited.
+  // A site naming a claim this output lacks is not judged here: it is a fault of
+  // that one site, and is dropped where the claims are checked.
   const sites = new Set<string>();
   for (const facility of output.facilities) {
     const key = JSON.stringify([facility.name, facility.stage_code]);
@@ -269,13 +265,6 @@ export function validateOutput(code: string, output: ModuleOutput): ModuleOutput
       fail(`facility ${facility.name} is proposed twice at ${facility.stage_code}`);
     }
     sites.add(key);
-
-    if (!seen.has(facility.source_claim_key)) {
-      fail(
-        `facility ${facility.name} rests on claim ${facility.source_claim_key}, ` +
-          'which this output does not contain',
-      );
-    }
   }
   return output;
 }

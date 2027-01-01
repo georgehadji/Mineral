@@ -1,0 +1,208 @@
+{
+  "pictures": [
+    {
+      "file": "/pictures/mining.jpg",
+      "alt": "The open pit and processing plant of the Mountain Pass rare earth mine in California, seen from the air",
+      "author": "Tmy350",
+      "license": "CC BY-SA 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Mountain_Pass_Rare_Earth_Mine_%26_Processing_Facility.jpg",
+      "width": 1200,
+      "height": 799
+    },
+    {
+      "file": "/pictures/concentration.jpg",
+      "alt": "A row of froth flotation machines in an ore-processing plant, with mineral-laden froth at the surface; the source does not say which ore",
+      "author": "Vyacheslav Bukharov",
+      "license": "CC BY-SA 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:%D0%A4%D0%BB%D0%BE%D1%82%D0%BE%D0%BC%D0%B0%D1%88%D0%B8%D0%BD%D0%B0.jpg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "file": "/pictures/metal.jpg",
+      "alt": "An ingot of pure europium, a rare earth metal, in a clear container held by gloved hands",
+      "author": "Alchemist-hp (www.pse-mendelejew.de)",
+      "license": "CC BY-SA 3.0 DE",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0/de/deed.en",
+      "source": "https://commons.wikimedia.org/wiki/File:Eu-Block.jpg",
+      "width": 1200,
+      "height": 796
+    },
+    {
+      "file": "/pictures/alloy.jpg",
+      "alt": "Cut pieces of mischmetal, an alloy of rare earth metals",
+      "author": "Spypredator",
+      "license": "CC BY-SA 3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Mischmetal.JPG",
+      "width": 1200,
+      "height": 843
+    },
+    {
+      "file": "/pictures/magnet.jpg",
+      "alt": "A cube built from small spherical neodymium magnets",
+      "author": "XRDoDRX",
+      "license": "CC BY-SA 3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+      "source": "https://commons.wikimedia.org/wiki/File:NeoCube.jpg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "file": "/pictures/motor.jpg",
+      "alt": "The wheel hub motor of an electric kick scooter with its side panel removed, showing copper coils inside a ring of neodymium magnets",
+      "author": "Andrez1",
+      "license": "CC BY-SA 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Wheel_hub_motor_of_an_electric_kick_scooter,_sidepanel_removed_(2022).jpg",
+      "width": 1200,
+      "height": 975
+    },
+    {
+      "file": "/pictures/recycling.jpg",
+      "alt": "Magnets recovered from used computer hard drives, next to opened drives and a motor part that reuses them",
+      "author": "Oak Ridge National Laboratory",
+      "license": "CC BY 2.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Magnets_recovered_from_used_computer_hard_drives_find_new_life_in_an_electric_motor._(49773573881).jpg",
+      "width": 1200,
+      "height": 927
+    },
+    {
+      "file": "/pictures/neodymium.jpg",
+      "alt": "Pieces of neodymium metal in a glass tube",
+      "author": "James St. John",
+      "license": "CC BY 2.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Neodymium_(Element_-_60)_2.jpg",
+      "width": 1200,
+      "height": 888
+    },
+    {
+      "file": "/pictures/praseodymium.jpg",
+      "alt": "Pieces of praseodymium metal sealed under argon in a glass tube",
+      "author": "Jurii",
+      "license": "CC BY 3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Praseodymium.jpg",
+      "width": 848,
+      "height": 848
+    },
+    {
+      "file": "/pictures/dysprosium.jpg",
+      "alt": "A piece of pure dysprosium metal with a branching crystal structure",
+      "author": "Hi-Res Images of Chemical Elements",
+      "license": "CC BY 3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Ultrapure_dysprosium_dendrites.jpg",
+      "width": 1088,
+      "height": 1088
+    },
+    {
+      "file": "/pictures/terbium.jpg",
+      "alt": "A three-gram piece of pure terbium metal",
+      "author": "Hi-Res Images of Chemical Elements",
+      "license": "CC BY 3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Pure_terbium,_3_grams._Original_size_-_1_cm.jpg",
+      "width": 704,
+      "height": 704
+    },
+    {
+      "file": "/pictures/rare-earth-oxides.jpg",
+      "alt": "Six piles of rare earth oxide powder: praseodymium, cerium, lanthanum, neodymium, samarium and gadolinium",
+      "author": "Peggy Greb, US department of agriculture",
+      "license": "Public domain",
+      "licenseUrl": "https://commons.wikimedia.org/wiki/Commons:Public_domain",
+      "source": "https://commons.wikimedia.org/wiki/File:Rareearthoxides.jpg",
+      "width": 1200,
+      "height": 780
+    },
+    {
+      "file": "/pictures/neodymium-magnet.jpg",
+      "alt": "A large nickel-plated neodymium magnet resting on an open hand",
+      "author": "Saimon (Researcher)",
+      "license": "CC BY-SA 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Big_neodymium_magnet.jpg",
+      "width": 1200,
+      "height": 801
+    }
+  ],
+  "logos": [
+    {
+      "company": "Lynas",
+      "file": "/logos/lynas.png",
+      "source": "https://lynasrareearths.com/",
+      "width": 175,
+      "height": 92,
+      "onDark": false
+    },
+    {
+      "company": "Critical Metals",
+      "file": "/logos/critical-metals.png",
+      "source": "https://www.criticalmetalscorp.com/",
+      "width": 800,
+      "height": 175,
+      "onDark": false
+    },
+    {
+      "company": "NioCorp",
+      "file": "/logos/niocorp.png",
+      "source": "https://www.niocorp.com/",
+      "width": 350,
+      "height": 159,
+      "onDark": true
+    },
+    {
+      "company": "Pensana",
+      "file": "/logos/pensana.png",
+      "source": "https://pensana.co.uk/",
+      "width": 600,
+      "height": 202,
+      "onDark": false
+    },
+    {
+      "company": "Ramaco Resources",
+      "file": "/logos/ramaco-resources.png",
+      "source": "https://ramacoresources.com/",
+      "width": 800,
+      "height": 172,
+      "onDark": false
+    },
+    {
+      "company": "Ucore Rare Metals",
+      "file": "/logos/ucore-rare-metals.png",
+      "source": "https://ucore.com/",
+      "width": 800,
+      "height": 184,
+      "onDark": false
+    },
+    {
+      "company": "USA Rare Earth",
+      "file": "/logos/usa-rare-earth.png",
+      "source": "https://www.usare.com/",
+      "width": 330,
+      "height": 54,
+      "onDark": true
+    },
+    {
+      "company": "China Northern Rare Earth",
+      "file": "/logos/china-northern-rare-earth.png",
+      "source": "https://www.reht.com/",
+      "width": 400,
+      "height": 400,
+      "onDark": true
+    },
+    {
+      "company": "Zhongke Sanhuan",
+      "file": "/logos/zhongke-sanhuan.png",
+      "source": "https://www.san-huan.com.cn/",
+      "width": 344,
+      "height": 88,
+      "onDark": true
+    }
+  ]
+}

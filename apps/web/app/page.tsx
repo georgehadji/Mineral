@@ -3,7 +3,9 @@ import { companyList, type CompanyListItem } from '@mineral/db';
 import { pool } from '../lib/pool';
 import { day } from '../lib/format';
 import { countryName, dateLabel, verdictWords } from '../lib/plain';
+import { picturesOf } from '../lib/pictures';
 import { Meter } from './charts';
+import { Gallery, LogoPlate } from './pictures';
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
@@ -11,6 +13,7 @@ function Card({ company }: { company: CompanyListItem }) {
   const has = company.documents + company.promotedFacts > 0;
   return (
     <Link href={`/company/${company.companyId}`} className="panel card">
+      <LogoPlate company={company.commonName ?? company.legalName} ticker={company.listings[0]?.ticker} />
       <h3>{company.commonName ?? company.legalName}</h3>
       <span className="sub">
         {[countryName(company.countryCode), company.listings.map((l) => l.ticker).join(', ')]
@@ -58,6 +61,10 @@ export default async function Home() {
         companies dig them up, refine them or turn them into magnets. Pick one to see how it is doing, in
         plain words.
       </p>
+      <Gallery
+        pictures={picturesOf(['mining', 'rare-earth-oxides', 'neodymium', 'neodymium-magnet'])}
+        notes={{ neodymium: 'is the rare earth that matters most in these magnets.' }}
+      />
       {companies.length === 0 && (
         <div className="panel">
           <p>

@@ -5,9 +5,19 @@ import { supplyChain } from '@mineral/db';
 import { pool } from '../../../lib/pool';
 import { exact, pct, stamp } from '../../../lib/format';
 import { dateLabel } from '../../../lib/plain';
+import { picturesOf } from '../../../lib/pictures';
+import { Gallery } from '../../pictures';
 import { Crumbs, Table } from '../../ui';
 
 export const metadata: Metadata = { title: 'Supply chain' };
+
+/** What each metal does in a magnet. */
+const METALS: Record<string, string> = {
+  neodymium: 'gives the magnet most of its strength.',
+  praseodymium: 'can take the place of some of the neodymium.',
+  dysprosium: 'keeps the magnet strong when it gets hot.',
+  terbium: 'does the same as dysprosium, and is rarer.',
+};
 
 /**
  * The supply-chain page (report J.11). It shows a chain as what it is: an
@@ -37,13 +47,21 @@ export default async function SupplyChainPage({
     <>
       <Crumbs here="Supply chain" />
       <h1>{focus?.name ?? chain.focus}</h1>
+      <h2>What it looks like</h2>
+      <Gallery pictures={picturesOf(chain.stages.map((stage) => stage.code))} />
+
+      <h2>The metals inside the magnet</h2>
+      <Gallery
+        pictures={picturesOf(Object.keys(METALS))}
+        notes={METALS}
+      />
+
+      <h2>The chain</h2>
       <p className="sub">
         Each row is one material on the way from ore to motor, and which companies work on it.
         Producers counts companies with a measured output on record. Operators are named in a filing as
         having a site there, with no amount given.
       </p>
-
-      <h2>The chain</h2>
       <Table label="Materials along the chain" wide>
         <thead>
           <tr>

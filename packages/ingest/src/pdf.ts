@@ -58,7 +58,8 @@ function toSegments(items: readonly Glyphs[]): Segment[] {
     for (const item of row.items.sort((a, b) => a.x - b.x)) {
       const last = segments.at(-1);
       const gap = last ? item.x - last.right : 0;
-      if (!last || gap > COLUMN_GAP * row.size) {
+      // Far to the left of where the last one ended: printed over it, not after it.
+      if (!last || gap > COLUMN_GAP * row.size || gap < -2 * row.size) {
         segments.push({ ...item, y: row.y, baseline: item.y, right: item.x + item.width });
         continue;
       }
@@ -96,8 +97,18 @@ function isAside(segments: readonly Segment[], body: readonly Segment[]): boolea
   );
 }
 
-const sideBySide = (left: readonly Segment[], right: readonly Segment[]): boolean =>
-  isProse(left) ? isProse(right) || isAside(right, left) : isProse(right) && isAside(left, right);
+const letterShare = (segments: readonly Glyphs[]): number => {
+  const text = segments.map((s) => s.text).join('').replace(/\s/g, '');
+  return text.replace(/[^\p{L}]/gu, '').length / (text.length || 1);
+};
+
+/** Below this, a region is figures whose labels stand somewhere else. */
+const OWN_LABELS = 0.35;
+
+function sideBySide(left: readonly Segment[], right: readonly Segment[]): boolean {
+  const [body, other] = isProse(left) ? [left, right] : [right, left];
+  return isProse(body) && (isProse(other) || isAside(other, body));
+}
 
 /**
  * Two columns of prose, if the region has them: the longest run of lines that
@@ -129,8 +140,8 @@ function columns(region: readonly Segment[]) {
   return best;
 }
 
-// ponytail: two tables side by side come out as one wide row each. Cut those
-// apart too if a report turns up where it misleads.
+// ponytail: a small table beside text, or beside another, comes out line by line
+// across both. Telling that from a table with long labels needs the ruling lines.
 function readingOrder(region: readonly Segment[]): Line[] {
   const split = columns(region);
   if (split) {
@@ -198,21 +209,42 @@ function unwrap(lines: readonly Line[]): string[] {
   return out;
 }
 
+/**
+ * Two printed pages on one sheet, cut apart: a wide sheet with a fold nothing
+ * is printed across, and words of its own on either side. A wide table leaves
+ * its middle empty too, but right of it there are only figures.
+ */
+export function printedPages(items: readonly Glyphs[], width: number, height: number): Glyphs[][] {
+  const shown = items.filter((item) => item.text.trim() !== '');
+  const fold = width / 2;
+  const left = shown.filter((item) => item.x < fold);
+  const right = shown.filter((item) => item.x >= fold);
+  const across = left.filter((item) => item.x + item.width > fold).length;
+  const isSpread =
+    width > 1.2 * height &&
+    across <= Math.max(2, 0.03 * shown.length) &&
+    [left, right].every((half) => half.length >= 5 && letterShare(half) > OWN_LABELS);
+  return isSpread ? [left, right] : [shown];
+}
+
 /** The lines of one page, in the order a person reads them. */
 export function pageLines(items: readonly Glyphs[]): string[] {
   return unwrap(readingOrder(toSegments(items.filter((item) => item.text.trim() !== ''))));
 }
 
-const EDGE = 2;
+const EDGE = 3;
 /** A header or footer as it repeats: the same words round another page number. */
 const furnitureKey = (line: string): string | null =>
-  /[$%\u20ac\u00a3]|\d[.,]\d|'000|million/i.test(line) || (line.match(/\d+/g) ?? []).length > 2
+  /[$%\u20ac\u00a3]|\d[.,]\d|'000|million/i.test(line)
     ? null
-    : line.replace(/\d+/g, '#');
+    : (line.match(/\d+/g) ?? []).length > 2
+      ? line
+      : line.replace(/\d+/g, '#');
 
 /**
  * Drops what a report prints at the edge of every page. Left in, it lands in
- * the middle of any sentence that runs over the break. A lone number goes only
+ * the middle of any sentence that runs over the break. Its first appearance
+ * stays, since it may say what currency a report is in. A lone number goes only
  * where it counts the pages, since it could be the last cell of a table.
  */
 export function dropFurniture(pages: readonly string[][]): string[][] {
@@ -229,8 +261,17 @@ export function dropFurniture(pages: readonly string[][]): string[][] {
   });
   // "Consolidated Statement" opens three pages of a long report and is a title on each.
   const often = Math.max(3, pages.length / 20);
+  const kept = new Set<string>();
   return pages.map((lines, page) => {
-    const drop = new Set(edges(lines).filter((i) => (seen.get(keyOf(lines[i]!, page) ?? '') ?? 0) >= often));
+    const drop = new Set(
+      edges(lines).filter((i) => {
+        const key = keyOf(lines[i]!, page);
+        if (key === null || (seen.get(key) ?? 0) < often) return false;
+        if (key.startsWith('page ') || kept.has(key)) return true;
+        kept.add(key);
+        return false;
+      }),
+    );
     return lines.filter((_, i) => !drop.has(i));
   });
 }
@@ -247,9 +288,11 @@ export async function pdfToText(bytes: Uint8Array): Promise<PdfText> {
   const document = await getDocumentProxy(new Uint8Array(bytes), { verbosity: 0 });
   try {
     const pages: string[][] = [];
+    let emptyPages = 0;
     for (let number = 1; number <= document.numPages; number += 1) {
       const page = await document.getPage(number);
-      const [a, b, c, d, e, f] = page.getViewport({ scale: 1 }).transform as number[];
+      const { transform, width, height } = page.getViewport({ scale: 1 });
+      const [a, b, c, d, e, f] = transform as number[];
       const { items } = await page.getTextContent();
       const level: Glyphs[] = [];
       const turned: string[] = [];
@@ -270,7 +313,10 @@ export async function pdfToText(bytes: Uint8Array): Promise<PdfText> {
           });
         }
       }
-      pages.push([...pageLines(level), ...turned]);
+      const printed = printedPages(level, width, height).map(pageLines);
+      printed.at(-1)!.push(...turned);
+      if (printed.every((lines) => lines.length === 0)) emptyPages += 1;
+      pages.push(...printed);
       page.cleanup();
     }
     const text = settleHyphens(
@@ -281,7 +327,7 @@ export async function pdfToText(bytes: Uint8Array): Promise<PdfText> {
     )
       // Postgres stores no NUL, and no reader sees the rest.
       .replace(/[\u0000-\u0008\u000b-\u001f\u200b-\u200d\ufeff]/g, '');
-    return { text, pages: pages.length, emptyPages: pages.filter((lines) => lines.length === 0).length };
+    return { text, pages: document.numPages, emptyPages };
   } finally {
     await document.loadingTask.destroy();
   }

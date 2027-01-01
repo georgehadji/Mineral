@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dropFurniture, pageLines, pdfToText, settleHyphens, type Glyphs } from './pdf.ts';
+import { dropFurniture, pageLines, pdfToText, printedPages, settleHyphens, type Glyphs } from './pdf.ts';
 
 /** Helvetica is about half as wide as it is high. */
 const at = (x: number, y: number, text: string, size = 10): Glyphs => ({
@@ -62,6 +62,31 @@ describe('an aside', () => {
   });
 });
 
+describe('printedPages', () => {
+  const income = [['Other income', '16,506,161'], ['Project costs expensed', '(33,936,747)'], ['Loss before income tax', '(41,086,395)']];
+  const balance = [['Cash and cash equivalents', '223,241,104'], ['Trade and other receivables', '5,713,358'], ['Right-of-use assets', '1,331,015']];
+  const table = (x: number, rows: string[][]) =>
+    rows.flatMap(([label, value], i) => [at(x, 100 + 14 * i, label!), at(x + 250, 100 + 14 * i, value!)]);
+
+  it('cuts two statements printed on one sheet apart at the fold', () => {
+    const pages = printedPages([...table(50, income), ...table(645, balance)], 1190, 842).map(pageLines);
+    expect(pages).toEqual([income, balance].map((rows) => rows.map((row) => row.join(' '))));
+  });
+
+  it('leaves a wide table with its figures', () => {
+    const wide = income.flatMap(([label, value], i) => [
+      at(50, 100 + 14 * i, label!), ...[650, 750, 850].map((x) => at(x, 100 + 14 * i, value!)),
+    ]);
+    expect(printedPages(wide, 1190, 842)).toHaveLength(1);
+  });
+});
+
+it('keeps a heading apart from one printed over it', () => {
+  expect(pageLines([at(50, 100, 'As at 31 December 2025'), at(52, 100, 'BALANCE SHEET')])).toEqual([
+    'As at 31 December 2025 BALANCE SHEET',
+  ]);
+});
+
 describe('settleHyphens', () => {
   it('mends a word broken to fit a line, and leaves a compound alone', () => {
     expect(settleHyphens('Depreciation rose. Net of deprecia\u00adtion, under long\u00adterm contracts.')).toBe(
@@ -77,12 +102,12 @@ describe('dropFurniture', () => {
   });
 
   it('drops running headers and page numbers, and keeps figures at a page edge', () => {
-    const page = (n: number, last: string) => ['Annual Report 2026', `Body ${'abcd'[n]}`, 'More body', 'And more', last, String(n + 11)];
+    const page = (n: number, last: string) => ['Annual Report 2026', `Body ${'abcd'[n]}`, `More ${'efgh'[n]}`, `And ${'ijkl'[n]}`, last, String(n + 11)];
     const pages = [page(0, 'Total $ 5,000'), page(1, 'Total $ 6,000'), page(2, 'Total $ 7,000'), ['Annual Report 2026', 'Mines owned', '45']];
     expect(dropFurniture(pages)).toEqual([
-      ['Body a', 'More body', 'And more', 'Total $ 5,000'],
-      ['Body b', 'More body', 'And more', 'Total $ 6,000'],
-      ['Body c', 'More body', 'And more', 'Total $ 7,000'],
+      ['Annual Report 2026', 'Body a', 'More e', 'And i', 'Total $ 5,000'],
+      ['Body b', 'More f', 'And j', 'Total $ 6,000'],
+      ['Body c', 'More g', 'And k', 'Total $ 7,000'],
       ['Mines owned', '45'],
     ]);
   });

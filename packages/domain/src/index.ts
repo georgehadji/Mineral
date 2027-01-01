@@ -32,6 +32,7 @@ export type EpistemicStatus =
   | 'HYPOTHESIS'
   | 'UNKNOWN'
   | 'CONTRADICTED'
+  | 'UNSUPPORTED'
   | 'STALE';
 
 /** 1 = primary filing or regulator, 5 = anonymous or unattributed. */

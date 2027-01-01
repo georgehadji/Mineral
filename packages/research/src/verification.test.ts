@@ -59,13 +59,14 @@ describe('quote containment', () => {
     expect(quoteIsContained('The Company produced 90,000 metric tons', CHUNK)).toBe(false);
   });
 
-  it('fails the check and marks the claim contradicted', () => {
+  it('fails the check and marks the claim unsupported', () => {
     const bad = claim({
       evidence: [{ ...claim().evidence[0]!, quote: 'The Company produced 90,000 metric tons' }],
     });
     const verdict = verifyClaims([bad]);
     expect(verdict.overall).toBe('failed');
-    expect(verdict.contradicted).toEqual([bad.claimId]);
+    expect(verdict.unsupported).toEqual([bad.claimId]);
+    expect(verdict.contradicted).toEqual([]);
     expect(find([bad], 'quote_containment')[0]).toMatchObject({ status: 'failed', severity: 'critical' });
   });
 
@@ -94,6 +95,43 @@ describe('numbers against evidence', () => {
       severity: 'error',
       message: expect.stringContaining('90000'),
     });
+  });
+
+  // The first live MP run: three claims whose figures were all in the filing
+  // were marked CONTRADICTED because the quote beside them did not show them.
+  const DEBT = 'Total debt outstanding was as follows. Convertible notes due 2030 1,012,793 and other 4,120.';
+  const debt = (chunkText: string) =>
+    claim({
+      statement: 'Convertible notes of $1,012,793 thousand are outstanding.',
+      evidence: [{ ...claim().evidence[0]!, quote: 'Total debt outstanding was as follows', chunkText }],
+    });
+
+  it('only warns when the quote was cut short of a figure its passage has', () => {
+    const verdict = verifyClaims([debt(DEBT)]);
+    expect(verdict.checks.find((check) => check.type === 'number_vs_fact')).toMatchObject({
+      severity: 'warning',
+      evidence: { clipped: ['1012793'] },
+    });
+    expect(verdict).toMatchObject({ overall: 'warnings', unsupported: [], contradicted: [] });
+  });
+
+  it('calls a figure cited to the wrong passage unsupported, and says so', () => {
+    const wrong = debt('Total debt outstanding was as follows.');
+    const verdict = verifyClaims([wrong], [DEBT]);
+    expect(verdict).toMatchObject({ unsupported: [wrong.claimId], contradicted: [] });
+    expect(verdict.checks.find((check) => check.type === 'number_vs_fact')?.message).toContain(
+      'in a passage this claim does not cite',
+    );
+  });
+
+  it('does not let a short number rest on the rest of the passage', () => {
+    const loose = claim({
+      statement: 'The company has 12 facilities.',
+      evidence: [
+        { ...claim().evidence[0]!, quote: 'The Company operates facilities', chunkText: 'The Company operates facilities. Note 12.' },
+      ],
+    });
+    expect(verifyClaims([loose]).unsupported).toEqual([loose.claimId]);
   });
 
   it('does not demand that a year appear in the quote', () => {
@@ -199,14 +237,14 @@ describe('source tier', () => {
     const weak = claim({ evidence: [{ ...claim().evidence[0]!, sourceTier: 4 }] });
     expect(find([weak], 'source_tier')[0]).toMatchObject({ status: 'failed', severity: 'warning' });
     // A warning is not a demotion: the quote is real, the source is just weak.
-    expect(verifyClaims([weak]).contradicted).toEqual([]);
+    expect(verifyClaims([weak]).unsupported).toEqual([]);
     expect(verifyClaims([weak]).overall).toBe('warnings');
   });
 
   it('refuses a financial claim resting only on commentary', () => {
     const weak = claim({ claimType: 'metric', evidence: [{ ...claim().evidence[0]!, sourceTier: 5 }] });
     expect(find([weak], 'source_tier')[0]).toMatchObject({ status: 'failed', severity: 'error' });
-    expect(verifyClaims([weak]).contradicted).toEqual([weak.claimId]);
+    expect(verifyClaims([weak]).unsupported).toEqual([weak.claimId]);
   });
 
   it('accepts a promoted fact as carrying its own provenance', () => {
@@ -342,6 +380,6 @@ describe('the overall verdict', () => {
   });
 
   it('checks nothing and passes when there are no claims', () => {
-    expect(verifyClaims([])).toEqual({ checks: [], contradicted: [], overall: 'passed' });
+    expect(verifyClaims([])).toEqual({ checks: [], contradicted: [], unsupported: [], overall: 'passed' });
   });
 });

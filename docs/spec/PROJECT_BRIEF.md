@@ -467,6 +467,7 @@ INFERRED
 HYPOTHESIS
 UNKNOWN
 CONTRADICTED
+UNSUPPORTED
 STALE
 ```
 
@@ -495,6 +496,9 @@ Information not yet available
 
 Two credible sources disagree
 → CONTRADICTED
+
+The evidence a claim cites does not show what it says
+→ UNSUPPORTED
 
 Old information whose validity is uncertain
 → STALE

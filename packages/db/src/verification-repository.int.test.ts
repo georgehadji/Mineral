@@ -220,13 +220,13 @@ describe.skipIf(!url)('verification', () => {
 
     const result = await verifyRun(pool, runId);
     expect(result.overall).toBe('failed');
-    expect(result.contradicted).toContain(planted);
+    expect(result.unsupported).toContain(planted);
 
     const claim = await pool.query<{ status: string }>(
       `select epistemic_status as status from research.claims where id = $1`,
       [planted],
     );
-    expect(claim.rows[0]!.status).toBe('CONTRADICTED');
+    expect(claim.rows[0]!.status).toBe('UNSUPPORTED');
 
     const checks = await pool.query<{ check_type: string; severity: string; message: string }>(
       `select check_type, severity, message from research.verification_checks
@@ -253,7 +253,7 @@ describe.skipIf(!url)('verification', () => {
     );
     expect(events.rows[0]).toMatchObject({
       from_status: 'DERIVED',
-      to_status: 'CONTRADICTED',
+      to_status: 'UNSUPPORTED',
       changed_by: 'verification',
     });
     expect(events.rows[0]!.verification_check_id).not.toBeNull();
@@ -268,7 +268,7 @@ describe.skipIf(!url)('verification', () => {
     );
 
     const result = await verifyRun(pool, runId);
-    expect(result.contradicted).toContain(planted);
+    expect(result.unsupported).toContain(planted);
 
     const checks = await pool.query<{ check_type: string; message: string }>(
       `select check_type, message from research.verification_checks
@@ -277,6 +277,37 @@ describe.skipIf(!url)('verification', () => {
     );
     expect(checks.rows.map((row) => row.check_type)).toEqual(['number_vs_fact']);
     expect(checks.rows[0]!.message).toContain('12');
+  });
+
+  it('corrects the label an earlier pass gave, and leaves one it did not give', async () => {
+    const statusOf = async (id: string) =>
+      (await pool.query<{ status: string }>(
+        `select epistemic_status as status from research.claims where id = $1`, [id],
+      )).rows[0]!.status;
+    const mark = (id: string, by: string) =>
+      pool.query(
+        `update research.claims set epistemic_status = 'CONTRADICTED' where id = $1`, [id],
+      ).then(() => pool.query(
+        `update research.claim_status_events set changed_by = $2
+          where id = (select id from research.claim_status_events where claim_id = $1 order by seq desc limit 1)`,
+        [id, by],
+      ));
+
+    const clipped = await plantClaim(
+      'The company produced 45,455 metric tons.',
+      'The Company produced',
+      `clipped_${run}`,
+    );
+    const invented = await plantClaim('The company produced 90,000 metric tons.', MARKER, `invented_${run}`);
+    const ruledOn = await plantClaim('The company produced 45,455 metric tons.', MARKER, `ruled_${run}`);
+    await mark(clipped, 'verification');
+    await mark(invented, 'verification');
+    await mark(ruledOn, 'user');
+
+    await verifyRun(pool, runId);
+    expect(await statusOf(clipped)).toBe('DERIVED');
+    expect(await statusOf(invented)).toBe('UNSUPPORTED');
+    expect(await statusOf(ruledOn)).toBe('CONTRADICTED');
   });
 
   it('flags two claims that answer the same key differently', async () => {

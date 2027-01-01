@@ -459,7 +459,7 @@ async function foldNames(pool: Pool, names: readonly string[]): Promise<string[]
  * Re-running this over the same run is safe and is the normal case: the key is
  * (company, site_key, stage), so a second pass updates the row it wrote the
  * first time rather than adding a twin. A proposal whose claim has since been
- * demoted to CONTRADICTED or STALE stops being approvable, which is the point
+ * demoted to CONTRADICTED, UNSUPPORTED or STALE stops being approvable, which is the point
  * of founding the row on the claim rather than copying its words.
  */
 export async function promoteFacilities(

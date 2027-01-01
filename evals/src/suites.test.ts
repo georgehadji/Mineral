@@ -80,6 +80,7 @@ describe('the shipped datasets', () => {
     expect(covered).toEqual([
       'contradiction',
       'date_consistency',
+      'label',
       'number_vs_fact',
       'quote_containment',
       'source_tier',

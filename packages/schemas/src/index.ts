@@ -29,6 +29,7 @@ export const EpistemicStatusSchema = z.enum([
   'HYPOTHESIS',
   'UNKNOWN',
   'CONTRADICTED',
+  'UNSUPPORTED',
   'STALE',
 ]);
 

@@ -29,6 +29,8 @@ export interface VerificationResult {
   checks: CheckResult[];
   /** Claims demoted to CONTRADICTED by this pass. */
   contradicted: UUID[];
+  /** Claims demoted to UNSUPPORTED by this pass. */
+  unsupported: UUID[];
 }
 
 export class VerificationError extends Error {
@@ -115,6 +117,20 @@ async function loadClaims(pool: Pool, runId: UUID): Promise<VerifiableClaim[]> {
   return [...claims.values()];
 }
 
+/** Every passage in the run's frozen snapshot: what its claims could have cited. */
+async function loadPassages(pool: Pool, runId: UUID): Promise<string[]> {
+  const { rows } = await pool.query<{ text_content: string }>(
+    `select dc.text_content
+       from research.runs r
+       join research.snapshots s on s.id = r.snapshot_id
+       cross join lateral jsonb_array_elements_text(s.manifest -> 'chunkIds') as cited(chunk_id)
+       join evidence.document_chunks dc on dc.id = cited.chunk_id::uuid
+      where r.id = $1`,
+    [runId],
+  );
+  return rows.map((row) => row.text_content);
+}
+
 export async function verifyRun(pool: Pool, runId: UUID): Promise<VerificationResult> {
   const { rows: runRows } = await pool.query<{ id: string }>(
     `select id from research.runs where id = $1`,
@@ -122,13 +138,13 @@ export async function verifyRun(pool: Pool, runId: UUID): Promise<VerificationRe
   );
   if (!runRows[0]) throw new VerificationError(`no run with id ${runId}`);
 
-  const claims = await loadClaims(pool, runId);
-  const verdict = verifyClaims(claims);
+  const [claims, passages] = await Promise.all([loadClaims(pool, runId), loadPassages(pool, runId)]);
+  const verdict = verifyClaims(claims, passages);
 
   const verificationRunId = await inTransaction(pool, async (client) => {
     const id = await openVerificationRun(client, runId, verdict, claims.length);
     const checkIds = await recordChecks(client, id, verdict.checks);
-    await demote(client, verdict, checkIds);
+    await applyVerdict(client, claims, verdict, checkIds);
     return id;
   });
 
@@ -139,6 +155,7 @@ export async function verifyRun(pool: Pool, runId: UUID): Promise<VerificationRe
     claimsChecked: claims.length,
     checks: verdict.checks,
     contradicted: verdict.contradicted,
+    unsupported: verdict.unsupported,
   };
 }
 
@@ -154,6 +171,7 @@ async function openVerificationRun(
     failed: verdict.checks.filter((check) => check.status === 'failed').length,
     skipped: verdict.checks.filter((check) => check.status === 'skipped').length,
     contradicted: verdict.contradicted.length,
+    unsupported: verdict.unsupported.length,
   };
   const { rows } = await client.query<{ id: string }>(
     `insert into research.verification_runs
@@ -201,10 +219,15 @@ async function recordChecks(
 }
 
 /**
- * A claim that failed a serious check becomes CONTRADICTED. The status history
- * is written by a trigger on the claims table, so the event already exists by
- * the time this returns; what it does not know is who changed the status and
- * why, and that is filled in here against the newest event for the claim.
+ * Gives each claim the status its checks earned: CONTRADICTED where another
+ * claim disagrees, UNSUPPORTED where its own evidence does not bear it out. The
+ * status history is written by a trigger on the claims table, so the event
+ * already exists by the time this returns; what it does not know is who changed
+ * the status and why, and that is filled in here against the newest event.
+ *
+ * A claim an earlier pass demoted and this one clears gets back the status its
+ * author gave it. Only verification's own demotion is undone: a status somebody
+ * else set afterwards is not this pass's to change.
  *
  * Promotion is deliberately absent. Report G gives the validator the authority
  * to assign VERIFIED, but invariant C.7 forbids any claim authored by a model
@@ -212,30 +235,62 @@ async function recordChecks(
  * have to be a new system-authored claim superseding the model's. Nothing reads
  * VERIFIED yet, so that waits for the phase that does.
  */
-async function demote(
+async function applyVerdict(
   client: PoolClient,
+  claims: readonly VerifiableClaim[],
   verdict: VerificationVerdict,
   checkIds: Map<string, { id: UUID; message: string }>,
 ): Promise<void> {
-  for (const claimId of verdict.contradicted) {
-    const failure = checkIds.get(claimId);
-    const { rowCount } = await client.query(
-      `update research.claims
-          set epistemic_status = 'CONTRADICTED'
-        where id = $1 and epistemic_status <> 'CONTRADICTED'`,
-      [claimId],
-    );
-    if (!rowCount) continue;
-    await client.query(
-      `update research.claim_status_events
-          set changed_by = 'verification', verification_check_id = $2, reason = $3
-        where id = (
-          select id from research.claim_status_events
-           where claim_id = $1 order by seq desc limit 1
-        )`,
-      [claimId, failure?.id ?? null, failure?.message ?? 'failed verification'],
-    );
+  const contradicted = new Set(verdict.contradicted);
+  const unsupported = new Set(verdict.unsupported);
+  for (const { claimId, status } of claims) {
+    if (contradicted.has(claimId) || unsupported.has(claimId)) {
+      const failure = checkIds.get(claimId);
+      await setStatus(
+        client,
+        claimId,
+        unsupported.has(claimId) ? 'UNSUPPORTED' : 'CONTRADICTED',
+        failure?.message ?? 'failed verification',
+        failure?.id ?? null,
+      );
+    } else if (status === 'CONTRADICTED' || status === 'UNSUPPORTED') {
+      const { rows } = await client.query<{ changed_by: string; original: string | null }>(
+        `select changed_by,
+                (select to_status from research.claim_status_events
+                  where claim_id = $1 and to_status not in ('CONTRADICTED', 'UNSUPPORTED')
+                  order by seq desc limit 1) as original
+           from research.claim_status_events
+          where claim_id = $1 order by seq desc limit 1`,
+        [claimId],
+      );
+      const last = rows[0];
+      if (last?.changed_by !== 'verification' || !last.original) continue;
+      await setStatus(client, claimId, last.original, 'passed a later verification', null);
+    }
   }
+}
+
+async function setStatus(
+  client: PoolClient,
+  claimId: UUID,
+  status: string,
+  reason: string,
+  checkId: UUID | null,
+): Promise<void> {
+  const { rowCount } = await client.query(
+    `update research.claims set epistemic_status = $2 where id = $1 and epistemic_status <> $2`,
+    [claimId, status],
+  );
+  if (!rowCount) return;
+  await client.query(
+    `update research.claim_status_events
+        set changed_by = 'verification', verification_check_id = $2, reason = $3
+      where id = (
+        select id from research.claim_status_events
+         where claim_id = $1 order by seq desc limit 1
+      )`,
+    [claimId, checkId, reason],
+  );
 }
 
 /** The most recent completed run for a subject, which is what a CLI wants. */

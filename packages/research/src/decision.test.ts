@@ -54,7 +54,7 @@ describe('facility policy', () => {
    * hypothesised plant becoming a row is how a guess acquires the authority of
    * the ontology.
    */
-  it.each(['HYPOTHESIS', 'UNKNOWN', 'CONTRADICTED', 'STALE'])(
+  it.each(['HYPOTHESIS', 'UNKNOWN', 'CONTRADICTED', 'UNSUPPORTED', 'STALE'])(
     'refuses a site founded on a %s claim',
     (status) => {
       expect(siteVerdict(site({ sourceClaimStatus: status }))).toMatchObject({

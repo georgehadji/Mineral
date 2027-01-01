@@ -247,8 +247,8 @@ interface FindingRow {
 }
 
 /**
- * What the synthesis is allowed to build on. CONTRADICTED claims are left out:
- * verification already ruled on them, and a thesis that quietly reuses one is
+ * What the synthesis is allowed to build on. CONTRADICTED and UNSUPPORTED
+ * claims are left out: verification already ruled on them, and a thesis that quietly reuses one is
  * the failure the verification pass exists to prevent.
  */
 async function loadFindings(pool: Pool, runId: UUID): Promise<FindingRow[]> {
@@ -264,7 +264,7 @@ async function loadFindings(pool: Pool, runId: UUID): Promise<FindingRow[]> {
             count(ce.id)::int as evidence_count
        from research.claims c
        left join research.claim_evidence ce on ce.claim_id = c.id
-      where c.run_id = $1 and c.epistemic_status <> 'CONTRADICTED'
+      where c.run_id = $1 and c.epistemic_status not in ('CONTRADICTED', 'UNSUPPORTED')
       group by c.id
       order by c.claim_key`,
     [runId],

@@ -24,6 +24,7 @@ const STATUS_TONE: Record<string, string> = {
   HYPOTHESIS: 'warn',
   UNKNOWN: 'warn',
   CONTRADICTED: 'bad',
+  UNSUPPORTED: 'bad',
   STALE: 'bad',
   completed: 'good',
   passed: 'good',

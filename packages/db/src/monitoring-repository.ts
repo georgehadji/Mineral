@@ -277,13 +277,13 @@ async function loadAffected(pool: Pool, thesis: ThesisState): Promise<AffectedNo
     // one is standing on a statement the system has already disowned.
     if (
       row.claim_id &&
-      (row.epistemic_status === 'CONTRADICTED' || row.epistemic_status === 'STALE')
+      ['CONTRADICTED', 'UNSUPPORTED', 'STALE'].includes(row.epistemic_status ?? '')
     ) {
       add({
         kind: 'claim_contradicted',
         triggerRefType: 'claim',
         triggerRefId: row.claim_id,
-        status: row.epistemic_status,
+        status: row.epistemic_status!,
       });
     }
 

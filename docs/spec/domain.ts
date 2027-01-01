@@ -20,6 +20,7 @@ export type EpistemicStatus =
   | 'HYPOTHESIS'
   | 'UNKNOWN'
   | 'CONTRADICTED'
+  | 'UNSUPPORTED'
   | 'STALE';
 
 export interface Company {

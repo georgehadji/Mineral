@@ -74,8 +74,8 @@ export interface PolicyDecision {
 }
 
 /**
- * Statuses an assumption may be founded on. CONTRADICTED and STALE are the
- * point of the list: verification demotes a claim in place, and an assumption
+ * Statuses an assumption may be founded on. CONTRADICTED, UNSUPPORTED and
+ * STALE are the point of the list: verification demotes a claim in place, and an assumption
  * that outlives the claim under it is how a stale number keeps its authority.
  *
  * VERIFIED is listed but unreachable today. Invariant C.7 forbids a claim

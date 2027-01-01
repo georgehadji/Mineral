@@ -15,6 +15,10 @@ describe('reading a Greek translation', () => {
     expect(readGreek('It made 1,234.5 tonnes.', 'Παρήγαγε 1.234,5 τόνους.')).toEqual({ greek: 'Παρήγαγε 1.234,5 τόνους.' });
   });
 
+  it('allows a number word inside a name', () => {
+    expect(readGreek('Phase One is done.', 'Η Phase One ολοκληρώθηκε.')).toEqual({ greek: 'Η Phase One ολοκληρώθηκε.' });
+  });
+
   it('leaves the number of an exhibit as the filing prints it', () => {
     expect(readGreek('Exhibit 96.1 gives 2.5 years.', 'Το Exhibit 96.1 δίνει 2.5 έτη.')).toEqual({
       greek: 'Το Exhibit 96.1 δίνει 2,5 έτη.',
@@ -28,6 +32,7 @@ describe('reading a Greek translation', () => {
     ['a wrong scale', 'It owes $3 billion.', 'Χρωστάει $3 εκατομμύρια.', /word for billion/],
     ['a scale too large', 'It owes $3 million.', 'Χρωστάει $3 δισεκατομμύρια.', /word for million/],
     ['a percentage read as millions', 'It owes 3 million, 4 percent.', 'Χρωστάει 3, 4 τοις εκατό.', /word for million/],
+    ['a number word left in English', 'In the first nine months it lost money.', 'Τους πρώτους nine μήνες έχασε χρήματα.', /"nine" is still in English/],
     ['English', 'It lost money.', 'It lost money.', /not in Greek/],
   ])('refuses %s', (_name, source, greek, problem) => {
     expect(readGreek(source, greek)).toEqual({ problem: expect.stringMatching(problem) });

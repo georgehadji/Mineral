@@ -876,6 +876,12 @@ describe.skipIf(!url)('the decision layer', () => {
     expect(result.left.map(({ text }) => text)).toEqual([never]);
     const driver = 'It runs the only conventional uranium mill in the country.';
     expect(await translationsOf(pool, [driver, never])).toEqual(new Map([[driver, `Ελληνικά: ${driver}`]]));
+
+    // What is on record is not asked for again, unless the caller wants it replaced.
+    expect(await translateRun(pool, firstRunId, { transport: good, apiKey: 'test-key' })).toMatchObject({ translated: 1, left: [] });
+    await pool.query(`update research.translations set translated_text = 'Ελληνικά: παλιό' where source_text = $1`, [driver]);
+    await translateRun(pool, firstRunId, { transport: good, apiKey: 'test-key', again: true });
+    expect((await translationsOf(pool, [driver])).get(driver)).toBe(`Ελληνικά: ${driver}`);
     await clear();
   });
 

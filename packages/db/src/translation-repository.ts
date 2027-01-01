@@ -18,10 +18,13 @@ import { callModel, type CallModelInput } from './model-repository.ts';
  * the language of the filing, because a translated quote is no longer one.
  */
 
-export type TranslateOptions = Pick<CallModelInput<unknown>, 'transport' | 'apiKey' | 'anthropicApiKey' | 'cacheOnly'>;
+export type TranslateOptions = Pick<CallModelInput<unknown>, 'transport' | 'apiKey' | 'anthropicApiKey' | 'cacheOnly'> & {
+  /** Ask for what has its Greek already too, and replace it. */
+  again?: boolean;
+};
 
 export interface TranslateResult {
-  /** Newly stored. What was there already is not asked for again. */
+  /** Stored by this call. */
   translated: number;
   /** Still in English after a second try, because a figure would not survive. */
   left: { text: string; problem: string }[];
@@ -78,7 +81,7 @@ export async function translateRun(pool: Pool, runId: UUID, options: TranslateOp
   const { subject } = rows[0];
 
   const texts = await textsOf(pool, runId);
-  const known = await translationsOf(pool, texts);
+  const known = options.again ? new Map() : await translationsOf(pool, texts);
   const missing = texts.filter((text) => !known.has(text));
 
   const ask = async (asks: readonly TranslationAsk[]): Promise<TranslationReading & { costUsd: number }> => {
@@ -98,7 +101,8 @@ export async function translateRun(pool: Pool, runId: UUID, options: TranslateOp
     await pool.query(
       `insert into research.translations (lang, source_text, translated_text, model_run_id)
        select 'el', source, greek, $3 from unnest($1::text[], $2::text[]) as given(source, greek)
-       on conflict (lang, md5(source_text)) do nothing`,
+       on conflict (lang, md5(source_text)) do update
+         set translated_text = excluded.translated_text, model_run_id = excluded.model_run_id, created_at = now()`,
       [reading.done.map(({ text }) => text), reading.done.map(({ greek }) => greek), modelRunId],
     );
     return { ...reading, costUsd: costUsd ?? 0 };

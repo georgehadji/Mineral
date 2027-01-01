@@ -12,18 +12,19 @@ import {
   type RunResearchResult,
   type Step,
 } from './research-repository.ts';
+import { translateRun } from './translation-repository.ts';
 import { verifyRun } from './verification-repository.ts';
 
 /**
  * Everything one request for research sets off: the run, then verification,
- * the sites it found, and the decision. The web app and the command line both
+ * the sites it found, the decision, and the Greek for all of it. The web app and the command line both
  * call this, so a stage added here happens in both.
  *
  * The stages after the run each keep their own row. The run is finished and
  * immutable by then, and a decision that failed is a fact about the decision.
  */
 
-export const STAGES = ['verify', 'facilities', 'decide'] as const;
+export const STAGES = ['verify', 'facilities', 'decide', 'translate'] as const;
 export type Stage = (typeof STAGES)[number];
 
 export interface StageOutcome {
@@ -57,15 +58,18 @@ export async function runStages(pool: Pool, runId: UUID, input: StageInput = {})
     verify: () => verifyRun(pool, runId, input),
     facilities: () => promoteFacilities(pool, runId),
     decide: () => decide(pool, { ...input, runId }),
+    translate: () => translateRun(pool, runId, input),
   };
 
   const outcomes: StageOutcome[] = [];
   for (const stage of STAGES) {
     const outcome = await step(`stage:${stage}`, () => runStage(pool, runId, stage, work[stage]));
     outcomes.push(outcome);
-    // The sites and the thesis both rest on claims verification may demote.
-    if (stage === 'verify' && !(await isDone(pool, runId, 'verify'))) {
-      return [...outcomes, { stage: 'facilities', status: 'skipped' }, { stage: 'decide', status: 'skipped' }];
+    // The sites and the thesis both rest on claims verification may demote, and
+    // a page shows none of the research until there is a thesis to translate.
+    if ((stage === 'verify' || stage === 'decide') && !(await isDone(pool, runId, stage))) {
+      const rest = STAGES.slice(STAGES.indexOf(stage) + 1);
+      return [...outcomes, ...rest.map((skipped) => ({ stage: skipped, status: 'skipped' as const }))];
     }
   }
   return outcomes;

@@ -21,6 +21,7 @@ import { checkValue } from './value-check.ts';
 import { retryPipeline, runPipeline } from './pipeline.ts';
 import { companyPage, recentRuns, runStatus } from './read-repository.ts';
 import { ensureFactDefinitions, upsertFact } from './facts.ts';
+import { translateRun, translationsOf } from './translation-repository.ts';
 
 const url = process.env.DATABASE_URL;
 
@@ -133,6 +134,14 @@ describe.skipIf(!url)('the decision layer', () => {
       const prompt = request.messages.map((message) => message.content).join('\n');
 
       if (prompt.includes('You check research findings')) return toolReply(reviewAll(prompt));
+      if (prompt.includes('You translate research notes')) {
+        return toolReply({
+          translations: [...prompt.matchAll(/^\[text (\d+)\].*\n(.*)$/gm)].map(([, text, english]) => ({
+            text,
+            greek: `Ελληνικά: ${english}`,
+          })),
+        });
+      }
       if (prompt.includes('You write the investment thesis')) {
         const approved = [...prompt.matchAll(/\[assumption_code: (\w+)\]/g)].map((m) => m[1]!);
         const claimKey = /\[claim_key: (\S+)\]/.exec(prompt)?.[1] ?? '';
@@ -408,6 +417,7 @@ describe.skipIf(!url)('the decision layer', () => {
   afterAll(async () => {
     if (!pool) return;
     await purge();
+    await pool.query(`delete from research.translations where translated_text like 'Ελληνικά: %'`);
     await pool.end();
   });
 
@@ -845,19 +855,54 @@ describe.skipIf(!url)('the decision layer', () => {
     await expect(research('2019-06-30', firstTransport)).rejects.toThrow(/nothing to research/);
   });
 
+  it('asks once more for the Greek it refused, and leaves in English what fails twice', async () => {
+    const clear = () => pool.query(`delete from research.translations where translated_text like 'Ελληνικά: %'`);
+    await clear();
+    const good = stub({});
+    const never = 'Read off the disclosed debt terms.';
+    const asked: string[] = [];
+    const transport: Transport = async (url, init) => {
+      const prompt = (JSON.parse(init.body) as { messages: { content: string }[] }).messages.at(-1)!.content;
+      asked.push(prompt);
+      const reply = await good(url, init);
+      const first = !prompt.includes('was refused');
+      // The first answer invents a year everywhere; the second only in one text.
+      return { ...reply, body: reply.body.replace(/Ελληνικά: ([^"\\]*)/g, (all, english) => (first && english.startsWith('It runs')) || english === never ? `${all} 2031` : all) };
+    };
+    const result = await translateRun(pool, firstRunId, { transport, apiKey: 'test-key' });
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toContain('these numbers are not in the English: 2031');
+    expect(asked[1]).not.toContain('The company operates');
+    expect(result.left.map(({ text }) => text)).toEqual([never]);
+    const driver = 'It runs the only conventional uranium mill in the country.';
+    expect(await translationsOf(pool, [driver, never])).toEqual(new Map([[driver, `Ελληνικά: ${driver}`]]));
+    await clear();
+  });
+
   describe('the pipeline', () => {
     const start = (asOfDate: string, transport: Transport, useCalc: CalcFn = engine().calc) =>
       runPipeline(pool, { companyId, recipe: CORE_RECIPE, asOfDate, transport, apiKey: 'test-key', calc: useCalc });
     const counted = (inner: Transport) => {
       const transport = Object.assign(
         (async (...args) => {
-          transport.calls += 1;
+          // Whether the Greek is asked for depends on which tests ran before.
+          if (!args[1].body.includes('You translate research notes')) transport.calls += 1;
           return inner(...args);
         }) as Transport,
         { calls: 0 },
       );
       return transport;
     };
+    /**
+     * The claims read the same in every run here, and now and then come in the
+     * same order too. A stored review would then answer where a test counts on
+     * the model being asked.
+     */
+    const forgetReviews = () =>
+      pool.query(
+        `delete from research.model_cache
+          where request_body like '%You check research findings%' and request_body like '%White Mesa is the only%'`,
+      );
     const claims = async (runId: string) =>
       (
         await pool.query<{ stored: number; keys: number }>(
@@ -888,7 +933,12 @@ describe.skipIf(!url)('the decision layer', () => {
         'verify completed',
         'facilities completed',
         'decide completed',
+        'translate completed',
       ]);
+      const shown = (await companyPage(pool, companyId))!;
+      expect((await translationsOf(pool, [shown.thesis!.summary])).get(shown.thesis!.summary)).toBe(
+        `Ελληνικά: ${shown.thesis!.summary}`,
+      );
       const { stored, keys } = await claims(worked.research.runId);
       expect(stored).toBe(keys);
       const { rows } = await pool.query<{ modules: number }>(
@@ -907,6 +957,7 @@ describe.skipIf(!url)('the decision layer', () => {
         }
         return good(url, init);
       });
+      await forgetReviews();
       await expect(start('2026-07-30', transport)).rejects.toThrow(/valuation_assumptions failed/);
       const callsBefore = transport.calls;
       const failed = (await recentRuns(pool, companyId, 1))[0]!;
@@ -956,7 +1007,10 @@ describe.skipIf(!url)('the decision layer', () => {
       });
       let broken = true;
       const { research, stages } = await start('2026-07-28', transport);
-      expect(stages.at(-1)).toMatchObject({ stage: 'decide', status: 'failed' });
+      expect(stages.slice(-2)).toMatchObject([
+        { stage: 'decide', status: 'failed' },
+        { stage: 'translate', status: 'skipped' },
+      ]);
       const seen = (await runStatus(pool, research.runId))!;
       expect(seen.status).toBe('completed');
       expect(seen.stages.at(-1)).toMatchObject({ stage: 'decide', status: 'failed', failure: 'internal' });
@@ -964,7 +1018,7 @@ describe.skipIf(!url)('the decision layer', () => {
       broken = false;
       const again = await retryPipeline(pool, research.runId, { transport, apiKey: 'test-key', calc: engine().calc });
       // Verification is done and stays done; only the decision runs again.
-      expect(again.stages.map(({ status }) => status)).toEqual(['skipped', 'skipped', 'completed']);
+      expect(again.stages.map(({ status }) => status)).toEqual(['skipped', 'skipped', 'completed', 'completed']);
       const { rows } = await pool.query<{ calculation_run_id: string | null }>(
         `select calculation_run_id from research.thesis_versions where research_run_id = $1`,
         [research.runId],
@@ -980,12 +1034,13 @@ describe.skipIf(!url)('the decision layer', () => {
         down && init.body.includes('You check research findings')
           ? { status: 500, body: 'overloaded' }
           : good(url, init);
+      await forgetReviews();
       const { research, stages } = await start('2026-07-26', transport);
-      expect(stages.map(({ status }) => status)).toEqual(['failed', 'skipped', 'skipped']);
+      expect(stages.map(({ status }) => status)).toEqual(['failed', 'skipped', 'skipped', 'skipped']);
 
       down = false;
       const again = await retryPipeline(pool, research.runId, { transport, apiKey: 'test-key', calc: engine().calc });
-      expect(again.stages.map(({ status }) => status)).toEqual(['completed', 'completed', 'completed']);
+      expect(again.stages.map(({ status }) => status)).toEqual(['completed', 'completed', 'completed', 'completed']);
     });
 
     it('keeps an assumption that rests on an earlier module\'s finding', async () => {

@@ -118,6 +118,7 @@ export {
   VerificationError,
   type VerificationResult,
 } from './verification-repository.ts';
+export { translateRun, translationsOf, type TranslateResult } from './translation-repository.ts';
 export {
   claimDetail,
   companyList,

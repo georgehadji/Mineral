@@ -12,7 +12,7 @@ import { zodToJsonSchema } from './json-schema.ts';
  * answer, not a similar one.
  */
 
-export type ModelTier = 'cheap' | 'strong' | 'reviewer';
+export type ModelTier = 'cheap' | 'strong' | 'reviewer' | 'translator';
 
 /**
  * OpenRouter slugs, checked against its published model list. The first model
@@ -23,12 +23,14 @@ export type ModelTier = 'cheap' | 'strong' | 'reviewer';
  *
  * The reviewer has no second model on purpose: the operator asked for every
  * finding to be checked by this one, and a check by another has to be a
- * decision rather than an outage.
+ * decision rather than an outage. The translator has none either: a page can
+ * show the English until this one answers.
  */
 export const ROUTING: Record<ModelTier, readonly [string, ...string[]]> = {
   cheap: ['anthropic/claude-haiku-5.5', 'anthropic/claude-haiku-4.5', 'google/gemini-helium'],
   strong: ['anthropic/claude-opus-5.6', 'anthropic/claude-opus-5', 'openai/gpt-6.2-sol'],
   reviewer: ['anthropic/claude-sonnet-5.6'],
+  translator: ['anthropic/claude-sonnet-5.6'],
 };
 
 interface ModelTraits {
@@ -75,7 +77,7 @@ export function maxCostUsd(call: PreparedRequest): number {
   return (inputTokens * price.input + call.maxTokens * price.output) / 1e6;
 }
 
-export type ModelTask = 'extraction' | 'classification' | 'synthesis' | 'verification';
+export type ModelTask = 'extraction' | 'classification' | 'synthesis' | 'verification' | 'translation';
 
 /**
  * Reading a number out of a filing is mechanical and goes to the cheap tier.
@@ -88,6 +90,7 @@ export const TASK_TIERS: Record<ModelTask, ModelTier> = {
   classification: 'cheap',
   synthesis: 'strong',
   verification: 'reviewer',
+  translation: 'translator',
 };
 
 /** The models for a task, in the order they are asked. */

@@ -43,7 +43,7 @@ hermetic. They never read `DATABASE_URL`: they delete what they plant by
 company, and the companies are real members of the universe, so they refuse any
 database whose name does not end in `_test`. `pnpm test:db` rebuilds that
 database from the migrations and seeds.
-Verified locally: 399 tests with a database, and 99 Python tests.
+Verified locally: 417 tests with a database, and 99 Python tests.
 
 Configuration lives in `.env`, which Git ignores. Copy the example and fill
 in what you have:
@@ -73,12 +73,11 @@ after a reboot; a cluster killed by a logoff recovers on its own.
 
 ## Entity resolution
 
-Apply the migration, then the issuer seed:
+Apply the migrations, then the seeds. Both can be run again without harm:
 
 ```bash
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/db/seeds/001-rare-earth-issuers.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/db/seeds/002-supply-chain-ontology.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/db/seeds/003-facilities.sql
+pnpm db:up
+pnpm db:seed
 ```
 
 ```bash

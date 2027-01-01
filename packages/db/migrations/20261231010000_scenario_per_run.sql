@@ -1,7 +1,5 @@
 -- migrate:up
 
-begin;
-
 -- A scenario is the set of assumptions one decision approved, and calculation
 -- runs point at it. One mutable `base` row per company meant that a later run
 -- both inherited assumptions it had never approved and rewrote what earlier
@@ -34,17 +32,13 @@ update research.thesis_versions tv
       order by cr.calculated_at desc limit 1)
  where tv.calculation_run_id is null;
 
-commit;
-
 -- migrate:down
 
 -- Restoring one `base` row per company would mean deleting scenarios that
 -- valuations refer to, so this refuses once a company has two.
-begin;
 alter table research.thesis_versions drop column if exists calculation_run_id;
 alter table valuation.scenarios
   drop constraint scenarios_membership_key,
   drop column if exists research_run_id,
   drop column if exists membership_hash,
   add constraint scenarios_subject_id_name_key unique (subject_id, name);
-commit;

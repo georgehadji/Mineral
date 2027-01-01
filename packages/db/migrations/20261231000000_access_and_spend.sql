@@ -1,7 +1,5 @@
 -- migrate:up
 
-begin;
-
 -- The domain user an approved account acts as. Matching on email alone let
 -- anyone who registered an address inherit that person's row, because nothing
 -- had proved the address was theirs. No foreign key on purpose, as in
@@ -39,13 +37,9 @@ create table research.spend_ledger (
 );
 create index idx_spend_ledger_day on research.spend_ledger (spent_on);
 
-commit;
-
 -- migrate:down
 
-begin;
 drop table if exists research.spend_ledger;
 drop table if exists public.auth_sign_in_attempts;
 drop table if exists public.auth_rate_limits;
 alter table core.users drop column if exists auth_user_id;
-commit;

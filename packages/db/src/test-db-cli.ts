@@ -1,7 +1,7 @@
 // Node's type stripper does not rewrite specifiers, so relative imports carry
 // their real .ts extension (tsconfig: allowImportingTsExtensions).
-import { readdirSync, readFileSync } from 'node:fs';
 import { Client } from 'pg';
+import { applyMigrations, applySeeds } from './sql-files.ts';
 import { testDatabaseUrl } from './test-database.ts';
 
 /**
@@ -20,13 +20,6 @@ const name = decodeURIComponent(new URL(url).pathname.slice(1));
 const maintenance = new URL(url);
 maintenance.pathname = '/postgres';
 
-const dir = (path: string) => new URL(`../${path}/`, import.meta.url);
-const sqlFiles = (path: string) =>
-  readdirSync(dir(path))
-    .filter((file) => file.endsWith('.sql'))
-    .sort()
-    .map((file) => ({ file, sql: readFileSync(new URL(file, dir(path)), 'utf8') }));
-
 const admin = new Client({ connectionString: maintenance.toString() });
 await admin.connect();
 try {
@@ -40,21 +33,8 @@ try {
 const db = new Client({ connectionString: url });
 await db.connect();
 try {
-  for (const { file, sql } of sqlFiles('migrations')) {
-    const up = sql.split('-- migrate:down')[0]!;
-    await db.query(up).catch((error: Error) => {
-      throw new Error(`${file}: ${error.message}`);
-    });
-  }
-  for (const { file, sql } of sqlFiles('seeds')) {
-    // psql settings such as \set ON_ERROR_STOP are not SQL; a failure here stops anyway.
-    const body = sql.replace(/^\s*\\.*$/gm, '');
-    await db.query(body).catch((error: Error) => {
-      throw new Error(`${file}: ${error.message}`);
-    });
-  }
-  const { rows } = await db.query<{ count: string }>('select count(*)::text as count from core.entities');
-  console.log(`${name} rebuilt: ${rows[0]!.count} entities seeded`);
+  await applyMigrations(db);
+  console.log(`${name} rebuilt: ${await applySeeds(db)} entities seeded`);
 } finally {
   await db.end();
 }

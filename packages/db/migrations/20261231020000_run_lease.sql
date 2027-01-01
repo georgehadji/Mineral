@@ -1,7 +1,5 @@
 -- migrate:up
 
-begin;
-
 -- A run is worked on by one process at a time. The token says which, and the
 -- expiry is how a run whose process died becomes claimable again. A row with
 -- no lease that says `running` predates this, and nothing is working on it.
@@ -25,16 +23,10 @@ create table research.run_stages (
   primary key (run_id, stage, attempt)
 );
 
-commit;
-
 -- migrate:down
-
-begin;
 
 drop table research.run_stages;
 alter table research.runs
   drop column attempt,
   drop column lease_token,
   drop column lease_expires_at;
-
-commit;

@@ -10,8 +10,6 @@
 -- to from `research.runs.user_id`. The application matches them on email, so
 -- an upgrade to one never forces a migration of the other.
 
-begin;
-
 create table public.auth_users (
   id text primary key,
   name text not null,
@@ -62,13 +60,9 @@ create table public.auth_verifications (
 );
 create index auth_verifications_identifier_idx on public.auth_verifications (identifier);
 
-commit;
-
 -- migrate:down
 
-begin;
 drop table if exists public.auth_verifications;
 drop table if exists public.auth_accounts;
 drop table if exists public.auth_sessions;
 drop table if exists public.auth_users;
-commit;

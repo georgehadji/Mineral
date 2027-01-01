@@ -1,7 +1,5 @@
 -- migrate:up
 
-begin;
-
 -- When the world could first know this value: the day the earliest filing that
 -- carried it was filed, or for a calculated value the latest of its inputs'.
 -- Null means nobody recorded it, and a backdated run has to leave it out.
@@ -25,13 +23,7 @@ update evidence.fact_versions fv
   join evidence.documents d on d.id = dv.document_id
  where dv.id = fv.source_document_version_id and d.published_at is not null;
 
-commit;
-
 -- migrate:down
-
-begin;
 
 drop index evidence.idx_fact_versions_known_at;
 alter table evidence.fact_versions drop column known_at;
-
-commit;

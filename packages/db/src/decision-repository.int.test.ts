@@ -751,8 +751,18 @@ describe.skipIf(!url)('the decision layer', () => {
       ).rows[0]!;
 
     it('answers two simultaneous starts with one run', async () => {
-      const transport = counted(stub({}));
-      const both = await Promise.all([start('2026-07-31', transport), start('2026-07-31', transport)]);
+      // The models answer only once one of the two starts has come back. The run
+      // is then still going when the other start meets it, on any machine.
+      const answer = stub({});
+      let release = () => {};
+      const met = new Promise<void>((resolve) => (release = resolve));
+      const transport: Transport = async (...args) => {
+        await met;
+        return answer(...args);
+      };
+      const starts = [start('2026-07-31', transport), start('2026-07-31', transport)] as const;
+      void Promise.race(starts).then(release, release);
+      const both = await Promise.all(starts);
 
       expect(both[0].research.runId).toBe(both[1].research.runId);
       expect(both.map(({ research }) => research.status).sort()).toEqual(['completed', 'running']);

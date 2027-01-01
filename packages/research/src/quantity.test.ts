@@ -124,6 +124,11 @@ describe('figures as a filing sets them out', () => {
     expect(holds('Revenue was A$556.5 million.', 'A$ million 2026 2025 Revenue 556.5 463.3')).toBe(true);
     expect(holds('Revenue was A$556.5 million.', '$m $m Revenue 556.5 463.3')).toBe(true);
     expect(holds('It issued 0.673 million shares.', "of shares shares '000 A$ '000 performance rights 673")).toBe(true);
+    const passage =
+      'In A$m FY26 FY25\nTotal borrowings 119.7 151.3\nNumber\n(000\u2019s)\nShares on issue 30 June 2025 935,447\n' +
+      'Issue of shares pursuant to equity raising 70,383\nShares on issue 30 June 2026 1,006,503';
+    expect(holds('It issued 70.383 million shares and had 1,006.503 million.', passage)).toBe(true);
+    expect(holds('Borrowings were A$119.7 million.', passage)).toBe(true);
     expect(holds('It issued 0.673 billion shares.', "of shares shares '000 A$ '000 performance rights 673")).toBe(false);
   });
 

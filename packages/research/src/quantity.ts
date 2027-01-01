@@ -289,20 +289,25 @@ export function statedQuantities(statement: string): Quantity[] {
 
 /**
  * "(In thousands)", "in millions, except per share data", and the headings of a
- * report from outside the US: "$'000", "A$ million", "US$m", "'000", "单位：万元".
+ * report from outside the US: "$'000", "A$ million", "US$m", "'000", "(000's)", "单位：万元".
  */
-const TABLE_SCALE = /\bin\s+(thousands|millions|billions)\b|\$\s?(?:('000)s?|(million|m))\b|(?<![\w$])'(000)s?\b|(?:单位\s*:\s*|\(\s*)(?:人民币)?(千|万|百万|亿)元/i;
+const TABLE_SCALE = /\bin\s+(thousands|millions|billions)\b|\$\s?(?:('000)s?|(million|m))\b|(?<![\w$])(?:'(?=000)|(?=000'))(000)'?s?\b|(?:单位\s*:\s*|\(\s*)(?:人民币)?(千|万|百万|亿)元/gi;
 
 /** Everything a quote could be cited for, spelled-out numbers included. */
 export function quotedQuantities(quote: string): Quantity[] {
-  const text = withDigits(plainly(quote));
-  const header = TABLE_SCALE.exec(text);
-  const plain = read(text);
-  if (!header) return plain;
-  // What follows a header is a cell of its table, or may be: a per-share row is
-  // not in thousands. So each figure is offered both ways.
+  // A figure that ends a line is not counted in the word that opens the next:
+  // "70,383", then "Shares on issue".
+  const text = withDigits(plainly(quote).replace(/(?<=\d)[ \t]*\n(?=[A-Z])/g, ' ; '));
+  const headers = [...text.matchAll(TABLE_SCALE)];
+  // What follows a header, up to the next one, is a cell of its table, or may
+  // be: a per-share row is not in thousands. So each figure is offered both ways.
+  const cells = headers.flatMap((header, at) => cellsUnder(header, text.slice(0, headers[at + 1]?.index)));
+  return [...read(text), ...cells];
+}
+
+function cellsUnder(header: RegExpMatchArray, text: string): Quantity[] {
   const factor = (header[2] ?? header[4]) ? SCALES.thousand! : SCALES[(header[1] ?? header[3] ?? header[5]!).toLowerCase().replace(/s$/, '')]!;
-  const cells = read(text.slice(header.index + header[0].length))
+  return read(text.slice(header.index! + header[0].length))
     .filter((cell) => !cell.scaled && !cell.year && (cell.bare || cell.kind === 'money'))
     .map((cell) => ({
       ...cell,
@@ -311,7 +316,6 @@ export function quotedQuantities(quote: string): Quantity[] {
       bare: false,
       scaled: true,
     }));
-  return [...plain, ...cells];
 }
 
 /** A stored value, whose unit is a column rather than a word beside it. */

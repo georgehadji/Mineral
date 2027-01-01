@@ -43,7 +43,7 @@ try {
   const result = await decide(pool, { runId, again: args.includes('--again') });
 
   if (result.reused) {
-    console.log(`thesis v${result.versionNo} already exists for this run; nothing was written`);
+    console.log(`thesis v${result.versionNo} already exists for this run and was left as it is`);
   }
   for (const decision of result.decisions) {
     console.log(`  ${decision.status.padEnd(8)} ${decision.code.padEnd(18)} ${decision.reason}`);

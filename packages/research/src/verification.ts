@@ -112,6 +112,27 @@ function pass(type: CheckType, claimId: UUID, message: string): CheckResult {
 }
 
 /**
+ * Whether a figure is the total of others the statement gives next to each
+ * other: "four customers took 94%: 33%, 24%, 20% and 17%". Any two dozen
+ * percentages hold some subset that adds up to anything, so only neighbours
+ * count, and only ones the evidence has.
+ */
+function isTotal(quantity: Quantity, stated: readonly Quantity[], isCited: (part: Quantity) => boolean): boolean {
+  if (quantity.kind === 'unknown' || quantity.kind === 'multiple') return false;
+  const parts = stated.filter((other) => other !== quantity);
+  const adds = (part: Quantity) =>
+    part.kind === quantity.kind && part.unit === quantity.unit && part.direction !== 'negative' && isCited(part);
+  return parts.some((_, from) => {
+    let sum = 0;
+    for (let at = from; at < parts.length && adds(parts[at]!); at += 1) {
+      sum += parts[at]!.value;
+      if (at > from && Math.abs(sum - quantity.value) <= quantity.tolerance) return true;
+    }
+    return false;
+  });
+}
+
+/**
  * Every number in a statement has to come from somewhere the claim cites. A
  * number the evidence does not contain was produced by the model, and a
  * produced number is the failure this whole system exists to prevent.
@@ -124,6 +145,13 @@ function pass(type: CheckType, claimId: UUID, message: string): CheckResult {
  * quote was cut too short. That is a warning. A figure found only in a passage
  * the claim does not cite is still an error, and the message says where the
  * fault lies, because a wrong citation and a made-up number need different work.
+ *
+ * A short figure, a 15 or a 66%, can be in its own passage by accident. Whether
+ * it is there for this claim takes reading, which the model review does for
+ * every claim, so here it only has to be there in full: the same kind of
+ * quantity, or the same digits down to the decimals. A total of figures the
+ * statement itself lists and cites was worked out, not invented, and is a
+ * warning as well.
  */
 function checkNumbers(claim: VerifiableClaim, elsewhere: () => Quantity[]): CheckResult[] {
   const { claimId } = claim;
@@ -136,6 +164,7 @@ function checkNumbers(claim: VerifiableClaim, elsewhere: () => Quantity[]): Chec
 
   const missing: string[] = [];
   const clipped: string[] = [];
+  const totals: string[] = [];
   const uncited: string[] = [];
   let passages: Quantity[] | undefined;
   const unshown: string[] = [];
@@ -151,8 +180,15 @@ function checkNumbers(claim: VerifiableClaim, elsewhere: () => Quantity[]): Chec
     const within = (found: Quantity[]) =>
       isDistinctive(quantity) && found.some((other) => supports(quantity, other) !== 'no');
     passages ??= claim.evidence.flatMap((ref) => (ref.chunkText === null ? [] : quotedQuantities(ref.chunkText)));
-    if (within(passages)) {
+    const inFull = (found: Quantity) =>
+      supports(quantity, found) === 'supported' ||
+      (quantity.raw.includes('.') && found.raw === quantity.raw && supports(quantity, found) !== 'no');
+    if (within(passages) || passages.some(inFull)) {
       clipped.push(figure);
+      continue;
+    }
+    if (isTotal(quantity, stated, (part) => cited.some((evidence) => supports(part, evidence) !== 'no'))) {
+      totals.push(figure);
       continue;
     }
     missing.push(figure);
@@ -169,20 +205,25 @@ function checkNumbers(claim: VerifiableClaim, elsewhere: () => Quantity[]): Chec
           message: `the cited evidence has ${unshown.join(', ')} without the unit or scale the statement gives`,
           evidence: { unshown },
         }
-      : stated.length === missing.length + clipped.length
+      : stated.length === missing.length + clipped.length + totals.length
         ? { type: 'unit_consistency', status: 'skipped', severity: 'info', claimId,
             message: 'no figure to compare units for', evidence: {} }
         : pass('unit_consistency', claimId, 'the units stated do not conflict with the evidence');
 
-  if (missing.length === 0 && clipped.length > 0) {
+  if (missing.length === 0 && clipped.length + totals.length > 0) {
     return [
       {
         type: 'number_vs_fact',
         status: 'failed',
         severity: 'warning',
         claimId,
-        message: `the quote leaves out ${clipped.join(', ')}, which the passage it was taken from has`,
-        evidence: { clipped },
+        message: [
+          clipped.length > 0 && `the quote leaves out ${clipped.join(', ')}, which the passage it was taken from has`,
+          totals.length > 0 && `${totals.join(', ')} is not in the evidence but is the total of figures that are`,
+        ]
+          .filter(Boolean)
+          .join('; '),
+        evidence: { clipped, totals },
       },
       units,
     ];
@@ -199,7 +240,7 @@ function checkNumbers(claim: VerifiableClaim, elsewhere: () => Quantity[]): Chec
       message:
         `statement contains ${missing.join(', ')}, which the cited evidence does not` +
         (uncited.length > 0 ? `; ${uncited.join(', ')} is in a passage this claim does not cite` : ''),
-      evidence: { missing, uncited, clipped },
+      evidence: { missing, uncited, clipped, totals },
     },
     units,
   ];

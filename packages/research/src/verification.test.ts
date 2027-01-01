@@ -115,6 +115,23 @@ describe('numbers against evidence', () => {
     expect(verdict).toMatchObject({ overall: 'warnings', unsupported: [], contradicted: [] });
   });
 
+  it('says which figure is a total, and wants its parts cited', () => {
+    const shares = (quote: string) =>
+      claim({
+        statement: 'Four customers took 94% of revenue: 33%, 24%, 20% and 17%.',
+        evidence: [{ ...claim().evidence[0]!, quote, chunkText: quote }],
+      });
+    expect(find([shares('33% 24% 20% 17%')], 'number_vs_fact')[0]).toMatchObject({
+      severity: 'warning',
+      message: expect.stringContaining('94 is not in the evidence but is the total'),
+      evidence: { clipped: [], totals: ['94'] },
+    });
+    expect(find([shares('33% 24% 20%')], 'number_vs_fact')[0]).toMatchObject({
+      severity: 'error',
+      evidence: { missing: ['94', '17'] },
+    });
+  });
+
   it('calls a figure cited to the wrong passage unsupported, and says so', () => {
     const wrong = debt('Total debt outstanding was as follows.');
     const verdict = verifyClaims([wrong], [DEBT]);

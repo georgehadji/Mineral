@@ -11,7 +11,7 @@ import { getDocumentProxy } from 'unpdf';
  * Kept out of the package index (import `@mineral/ingest/pdf`), so that the web
  * app does not carry a PDF reader it never uses.
  */
-export const PDF_EXTRACTOR_VERSION = 'pdf-1';
+export const PDF_EXTRACTOR_VERSION = 'pdf-2';
 
 /** One run of text, in page space: x to the right, y down. */
 export interface Glyphs {
@@ -25,6 +25,8 @@ export interface Glyphs {
 /** What sits together on one baseline, with no gap wide enough to be a column's. */
 interface Segment extends Glyphs {
   right: number;
+  /** Its own baseline; `y` is that of the row it was put in. */
+  baseline: number;
 }
 
 interface Line {
@@ -57,7 +59,7 @@ function toSegments(items: readonly Glyphs[]): Segment[] {
       const last = segments.at(-1);
       const gap = last ? item.x - last.right : 0;
       if (!last || gap > COLUMN_GAP * row.size) {
-        segments.push({ ...item, y: row.y, right: item.x + item.width });
+        segments.push({ ...item, y: row.y, baseline: item.y, right: item.x + item.width });
         continue;
       }
       // "5,000" and a raised "1" are a figure and its footnote, not 50,001.
@@ -83,6 +85,20 @@ function isProse(segments: readonly Segment[]): boolean {
   return sentences.length >= 3 && length(sentences) > 0.6 * length(segments);
 }
 
+/** A quote or a caption set in a type of its own beside the text, often a narrow one. */
+function isAside(segments: readonly Segment[], body: readonly Segment[]): boolean {
+  const size = (of: readonly Segment[]) => of.reduce((sum, s) => sum + s.size, 0) / of.length;
+  const text = segments.map((s) => s.text).join('');
+  return (
+    segments.length >= 3 &&
+    size(segments) > 1.15 * size(body) &&
+    text.replace(/[^\p{L}]/gu, '').length > 0.7 * text.replace(/\s/g, '').length
+  );
+}
+
+const sideBySide = (left: readonly Segment[], right: readonly Segment[]): boolean =>
+  isProse(left) ? isProse(right) || isAside(right, left) : isProse(right) && isAside(left, right);
+
 /**
  * Two columns of prose, if the region has them: the longest run of lines that
  * leave one vertical strip empty with prose on both sides of it. A heading over
@@ -96,7 +112,7 @@ function columns(region: readonly Segment[]) {
     const close = () => {
       const left = run.filter((s) => s.x < gutter);
       const right = run.filter((s) => s.x >= gutter);
-      if (run.length > (best ? best.left.length + best.right.length : 0) && isProse(left) && isProse(right)) {
+      if (run.length > (best ? best.left.length + best.right.length : 0) && sideBySide(left, right)) {
         best = { left, right, top: run[0]!.y, bottom: run.at(-1)!.y };
       }
       run = [];
@@ -131,18 +147,32 @@ function readingOrder(region: readonly Segment[]): Line[] {
   for (const segment of region) rows.set(segment.y, [...(rows.get(segment.y) ?? []), segment]);
   return [...rows]
     .sort(([a], [b]) => a - b)
-    .map(([y, cells]) => {
+    .map(([, cells]) => {
       const ordered = cells.sort((a, b) => a.x - b.x);
       return {
         text: ordered.map((s) => s.text.trim()).filter(Boolean).join(' ').replace(/\s+/g, ' '),
         cells: ordered.length,
         x: ordered[0]!.x,
         right: ordered.at(-1)!.right,
-        y,
+        y: ordered[0]!.baseline,
         size: Math.max(...ordered.map((s) => s.size)),
       };
     })
     .filter((line) => line.text !== '');
+}
+
+/** A hyphen at the end of a line, until the rest of the document says what it is. */
+const LINE_HYPHEN = '\u00ad';
+
+const joinLines = (before: string, after: string): string =>
+  /\p{L}-$/u.test(before) ? before.slice(0, -1) + LINE_HYPHEN + after : `${before} ${after}`;
+
+/** "deprecia-tion" was broken to fit and "long-term" was not: the unbroken word is used elsewhere. */
+export function settleHyphens(text: string): string {
+  const words = new Set(text.toLowerCase().match(/\p{L}+/gu));
+  return text.replace(/(\p{L}+)\u00ad(\p{L}*)/gu, (_, before: string, after: string) =>
+    words.has((before + after).toLowerCase()) ? before + after : `${before}-${after}`,
+  );
 }
 
 /** Lines a sentence was wrapped over, back in one paragraph. */
@@ -161,7 +191,7 @@ function unwrap(lines: readonly Line[]): string[] {
       previous.right >= line.x + 0.7 * (line.right - line.x) &&
       previous.text.length >= 25 &&
       !/^[\u2022\u25cf\u25aa\u2013-]\s/.test(line.text);
-    if (wrapped) out[out.length - 1] += (/\p{L}-$/u.test(out.at(-1)!) ? '' : ' ') + line.text;
+    if (wrapped) out[out.length - 1] = joinLines(out.at(-1)!, line.text);
     else out.push(line.text);
     previous = line;
   }
@@ -197,8 +227,10 @@ export function dropFurniture(pages: readonly string[][]): string[][] {
       if (key !== null) seen.set(key, (seen.get(key) ?? 0) + 1);
     }
   });
+  // "Consolidated Statement" opens three pages of a long report and is a title on each.
+  const often = Math.max(3, pages.length / 20);
   return pages.map((lines, page) => {
-    const drop = new Set(edges(lines).filter((i) => (seen.get(keyOf(lines[i]!, page) ?? '') ?? 0) >= 3));
+    const drop = new Set(edges(lines).filter((i) => (seen.get(keyOf(lines[i]!, page) ?? '') ?? 0) >= often));
     return lines.filter((_, i) => !drop.has(i));
   });
 }
@@ -241,10 +273,12 @@ export async function pdfToText(bytes: Uint8Array): Promise<PdfText> {
       pages.push([...pageLines(level), ...turned]);
       page.cleanup();
     }
-    const text = dropFurniture(pages)
-      .map((lines) => lines.join('\n'))
-      .filter(Boolean)
-      .join('\n')
+    const text = settleHyphens(
+      dropFurniture(pages)
+        .map((lines) => lines.join('\n'))
+        .filter(Boolean)
+        .join('\n'),
+    )
       // Postgres stores no NUL, and no reader sees the rest.
       .replace(/[\u0000-\u0008\u000b-\u001f\u200b-\u200d\ufeff]/g, '');
     return { text, pages: pages.length, emptyPages: pages.filter((lines) => lines.length === 0).length };

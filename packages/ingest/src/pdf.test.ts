@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dropFurniture, pageLines, pdfToText, type Glyphs } from './pdf.ts';
+import { dropFurniture, pageLines, pdfToText, settleHyphens, type Glyphs } from './pdf.ts';
 
 /** Helvetica is about half as wide as it is high. */
 const at = (x: number, y: number, text: string, size = 10): Glyphs => ({
@@ -35,14 +35,47 @@ describe('pageLines', () => {
       ...right.map((text, i) => at(310, 103 + 12 * i, text)),
       at(310, 139, 'term agreements with its customers.'),
     ]);
-    expect(lines.slice(1)).toEqual([
+    expect(lines.slice(1).map(settleHyphens)).toEqual([
       left.join(' '),
       'Demand for magnets kept growing while prices stayed weak, so the board chose to hold inventory under long-term agreements with its customers.',
     ]);
   });
 });
 
+describe('an aside', () => {
+  it('reads a narrow pull quote apart from the text it stands beside', () => {
+    const quote = ['Well placed', 'to capitalise', 'on demand'];
+    const body = ['The average price of the oxide increased', 'by market demand and by agreements that', 'were led by governments over the year.'];
+    expect(
+      pageLines([
+        ...quote.map((text, i) => at(50, 100 + 18 * i, text, 14)),
+        ...body.map((text, i) => at(200, 102 + 12 * i, text)),
+      ]),
+    ).toEqual([...quote, body.join(' ')]);
+  });
+
+  it('keeps a glossary row whole', () => {
+    const rows = [['Assay', 'the share of oxide in a sample of ore'], ['Gangue', 'the rock that is left when ore is taken'], ['Tailings', 'what a concentrator leaves behind it all']];
+    expect(pageLines(rows.flatMap(([a, b], i) => [at(50, 100 + 20 * i, a!), at(200, 100 + 20 * i, b!)]))).toEqual(
+      rows.map((row) => row.join(' ')),
+    );
+  });
+});
+
+describe('settleHyphens', () => {
+  it('mends a word broken to fit a line, and leaves a compound alone', () => {
+    expect(settleHyphens('Depreciation rose. Net of deprecia\u00adtion, under long\u00adterm contracts.')).toBe(
+      'Depreciation rose. Net of depreciation, under long-term contracts.',
+    );
+  });
+});
+
 describe('dropFurniture', () => {
+  it('keeps a title that opens a few pages of a long report', () => {
+    const pages = Array.from({ length: 80 }, (_, i) => [i < 3 ? 'Consolidated Statement' : `Page ${'x'.repeat(i)}`, 'a', 'b', 'c', 'd']);
+    expect(dropFurniture(pages)[0]![0]).toBe('Consolidated Statement');
+  });
+
   it('drops running headers and page numbers, and keeps figures at a page edge', () => {
     const page = (n: number, last: string) => ['Annual Report 2026', `Body ${'abcd'[n]}`, 'More body', 'And more', last, String(n + 11)];
     const pages = [page(0, 'Total $ 5,000'), page(1, 'Total $ 6,000'), page(2, 'Total $ 7,000'), ['Annual Report 2026', 'Mines owned', '45']];

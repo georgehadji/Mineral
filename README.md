@@ -336,7 +336,8 @@ the notes of the checks stay in English.
 
 ```bash
 pnpm translate "MP"
-pnpm translate --all    # every company with a thesis
+pnpm translate "MP" --again    # replace the Greek it has, and pay for it again
+pnpm translate --all           # every company with a thesis
 ```
 
 Every number has to survive: a translation that loses, adds or changes one, or

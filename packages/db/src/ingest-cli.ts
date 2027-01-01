@@ -1,14 +1,15 @@
 // Node's type stripper does not rewrite specifiers, so relative imports carry
 // their real .ts extension (tsconfig: allowImportingTsExtensions).
 import { createPool } from './client.ts';
-import { resolveCompany } from './identity-repository.ts';
+import { describeUnresolved, resolveCompany } from './identity-repository.ts';
 import { ingestDocument, ingestXbrlFacts } from './ingest-repository.ts';
 import {
   COMPANY_FACTS_DOCUMENT_TYPE,
+  EXTRACTOR_VERSION,
+  companyFactsHistory,
   companyFactsUrl,
   fetchEdgar,
   htmlToText,
-  parseCompanyFacts,
   parseSubmissions,
   submissionsUrl,
 } from '@mineral/ingest';
@@ -33,6 +34,10 @@ const flag = (name: string): string | undefined => {
 // 20-F is a foreign private issuer's annual report (Critical Metals).
 const forms = (flag('forms') ?? '10-K,10-Q,20-F').split(',').filter(Boolean);
 const limit = Number(flag('limit') ?? 2);
+if (!Number.isSafeInteger(limit) || limit < 1) {
+  console.error(`--limit takes a whole number from 1, not ${flag('limit')}`);
+  process.exit(2);
+}
 const since = flag('since') ?? '2019-01-01';
 
 /** SEC asks for no more than ten requests a second. */
@@ -42,7 +47,7 @@ const pool = createPool();
 try {
   const outcome = await resolveCompany(pool, query);
   if (outcome.status !== 'resolved') {
-    console.error(`${query}: ${outcome.status}`);
+    console.error(describeUnresolved(query, outcome));
     process.exit(1);
   }
   const company = outcome.company;
@@ -72,6 +77,7 @@ try {
       content: fetched.body,
       mimeType: fetched.contentType,
       text: htmlToText(fetched.body),
+      extractorVersion: EXTRACTOR_VERSION,
       subjectEntityId: company.companyId,
     });
     console.log(
@@ -92,7 +98,7 @@ try {
     chunk: false,
     subjectEntityId: company.companyId,
   });
-  const candidates = parseCompanyFacts(JSON.parse(companyFacts.body), { since });
+  const candidates = companyFactsHistory(JSON.parse(companyFacts.body), { since });
   const facts = await ingestXbrlFacts(pool, {
     companyEntityId: company.companyId,
     candidates,
@@ -104,7 +110,7 @@ try {
   );
   console.log(
     `  facts: ${facts.promoted} promoted ${facts.epistemicStatus}, ` +
-      `${facts.unchanged} unchanged, ${facts.superseded} superseded`,
+      `${facts.unchanged} unchanged, ${facts.superseded} superseded, ${facts.historical} earlier values`,
   );
 } finally {
   await pool.end();

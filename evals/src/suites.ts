@@ -37,6 +37,8 @@ interface CaseEvidence {
   sourceTier?: number | null;
   factVersionId?: string | null;
   factValue?: string | null;
+  factUnit?: string | null;
+  factCurrency?: string | null;
   periodEnd?: string | null;
 }
 
@@ -73,6 +75,8 @@ function toEvidence(ref: CaseEvidence, index: number): VerifiableEvidence {
     chunkText: ref.chunkText === undefined ? null : ref.chunkText,
     sourceTier: ref.sourceTier ?? null,
     factValue: ref.factValue ?? null,
+    factUnit: ref.factUnit ?? null,
+    factCurrency: ref.factCurrency ?? null,
     periodEnd: ref.periodEnd ?? null,
   };
 }

@@ -1,3 +1,10 @@
+export {
+  DEFAULT_RUN_LIMITS,
+  refuseRun,
+  type RunLimits,
+  type RunRefusal,
+  type RunUsage,
+} from './admission.ts';
 export { MODULE_REGISTRY, MODULES_BY_CODE, type ModuleDecl } from './modules.ts';
 export { RecipeSchema, parseRecipe, type Recipe } from './recipe.ts';
 export { buildDag, RecipeError, type RecipeDag } from './dag.ts';
@@ -51,9 +58,10 @@ export {
   DEEP_RECIPE,
   IMPLEMENTATIONS_BY_CODE,
   MODULE_IMPLEMENTATIONS,
+  narrow,
 } from './implementations.ts';
+export { statedQuantities, supports, toTonnes, type Quantity } from './quantity.ts';
 export {
-  numbersIn,
   quoteIsContained,
   verifyClaims,
   type CheckResult,

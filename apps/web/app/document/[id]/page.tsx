@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation';
 import { documentPage } from '@mineral/db';
 import { pool } from '../../../lib/pool';
-import { bytes, day, stamp } from '../../../lib/format';
+import { isUuid, bytes, day, stamp } from '../../../lib/format';
 import { Tier } from '../../ui';
 
 /**
@@ -17,6 +17,7 @@ export default async function DocumentVersionPage({
   searchParams: Promise<{ chunk?: string }>;
 }) {
   const { id } = await params;
+  if (!isUuid(id)) notFound();
   const { chunk: citedChunkId } = await searchParams;
   const filing = await documentPage(pool, id);
   if (!filing) notFound();

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { numbersIn, quoteIsContained, verifyClaims, type VerifiableClaim } from './verification.ts';
+import { statedQuantities } from './quantity.ts';
+import { quoteIsContained, verifyClaims, type VerifiableClaim } from './verification.ts';
 
 const CHUNK =
   'Mountain Pass is the only operating rare earth mine in North America.\nThe Company produced\n' +
@@ -79,7 +80,7 @@ describe('quote containment', () => {
 
 describe('numbers against evidence', () => {
   it('normalises separators and trailing zeros', () => {
-    expect(numbersIn('45,455 tons at 1.50 each')).toEqual(['45455', '1.5']);
+    expect(statedQuantities('45,455 tons at 1.50 each').map(({ value }) => value)).toEqual([45455, 1.5]);
   });
 
   it('passes when every number is in the quote', () => {

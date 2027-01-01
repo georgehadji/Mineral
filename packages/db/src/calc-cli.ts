@@ -1,7 +1,8 @@
 // Node's type stripper does not rewrite specifiers, so relative imports carry
 // their real .ts extension (tsconfig: allowImportingTsExtensions).
+import { httpCalc } from './calc-client.ts';
 import { createPool } from './client.ts';
-import { resolveCompany } from './identity-repository.ts';
+import { describeUnresolved, resolveCompany } from './identity-repository.ts';
 import { recordCalculation } from './calc-repository.ts';
 import { CalcResponseSchema } from '@mineral/schemas';
 
@@ -53,7 +54,7 @@ const fail = (message: string): never => {
 const pool = createPool();
 try {
   const outcome = await resolveCompany(pool, query);
-  if (outcome.status !== 'resolved') fail(`${query}: ${outcome.status}`);
+  if (outcome.status !== 'resolved') fail(describeUnresolved(query, outcome));
   const company = (outcome as Extract<typeof outcome, { status: 'resolved' }>).company;
 
   const spec = await fetchMethod(baseUrl, method);
@@ -95,7 +96,7 @@ try {
   const currency = currencies[0] ?? 'USD';
 
   const inputs = Object.fromEntries(usable.map((row) => [row.code, row.value]));
-  const response = CalcResponseSchema.parse(await postCalc(baseUrl, method, inputs, currency));
+  const response = CalcResponseSchema.parse(await httpCalc(baseUrl)(method, inputs, currency));
 
   const result = await recordCalculation(pool, {
     subjectEntityId: company.companyId,
@@ -107,6 +108,9 @@ try {
   console.log(`${company.legalName}  ${method}  ${response.engine} ${response.engine_version}`);
   for (const output of response.outputs) {
     console.log(`  ${output.code.padEnd(24)} ${output.value}  ${output.unit}`);
+  }
+  for (const { code, reason } of response.not_meaningful ?? []) {
+    console.log(`  ${code.padEnd(24)} --  ${reason}`);
   }
   console.log(
     `  run ${result.calculationRunId}: ${result.promoted} promoted ${result.epistemicStatus}, ` +
@@ -141,15 +145,4 @@ async function fetchMethod(base: string, name: string) {
   const spec = methods[name];
   if (!spec) fail(`unknown method ${name}; the engine offers ${Object.keys(methods).join(', ')}`);
   return spec as { required: string[]; optional: string[] };
-}
-
-async function postCalc(base: string, name: string, inputs: Record<string, number>, currency: string) {
-  const response = await fetch(`${base}/calc/${name}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ inputs, currency }),
-  });
-  const body = await response.json();
-  if (!response.ok) fail(`${name} failed: ${JSON.stringify((body as { detail?: unknown }).detail ?? body)}`);
-  return body;
 }

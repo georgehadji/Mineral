@@ -1,6 +1,6 @@
 {
   "dataset": "verification",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "target": "packages/research/src/verification.ts",
   "notes": [
     "Labelled cases for the deterministic verification rules. Each case names one",
@@ -424,6 +424,361 @@
           ]
         }
       ]
+    },
+    {
+      "id": "number-cut-short",
+      "group": "number_vs_fact",
+      "expect": "failed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "The company produced 4 tons of oxide.",
+        "evidence": [
+          {
+            "quote": "the Company produced 45,455 metric tons of oxide",
+            "chunkText": "For the period, the Company produced 45,455 metric tons of oxide.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "number-whole",
+      "group": "number_vs_fact",
+      "expect": "passed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "The company produced 45,455 tons of oxide.",
+        "evidence": [
+          {
+            "quote": "the Company produced 45,455 metric tons of oxide",
+            "chunkText": "For the period, the Company produced 45,455 metric tons of oxide.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "percent-cut-short",
+      "group": "number_vs_fact",
+      "expect": "failed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Gross margin was 1%.",
+        "evidence": [
+          {
+            "quote": "gross margin was 17%",
+            "chunkText": "For the period, gross margin was 17%.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "percent-rounded-as-written",
+      "group": "number_vs_fact",
+      "expect": "passed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Gross margin was 17%.",
+        "evidence": [
+          {
+            "quote": "gross margin was 16.9 percent",
+            "chunkText": "For the period, gross margin was 16.9 percent.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "scale-inflated",
+      "group": "number_vs_fact",
+      "expect": "failed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Revenue was $450 billion.",
+        "evidence": [
+          {
+            "quote": "revenue was $450 million",
+            "chunkText": "For the period, revenue was $450 million.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "scale-spelled-two-ways",
+      "group": "number_vs_fact",
+      "expect": "passed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Revenue was $450 million.",
+        "evidence": [
+          {
+            "quote": "revenue was $450.0m",
+            "chunkText": "For the period, revenue was $450.0m.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "percent-read-out-of-an-amount",
+      "group": "number_vs_fact",
+      "expect": "failed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Revenue fell 34%.",
+        "evidence": [
+          {
+            "quote": "revenue was $34 million",
+            "chunkText": "For the period, revenue was $34 million.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "percent-change-as-reported",
+      "group": "number_vs_fact",
+      "expect": "passed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Revenue fell 34%.",
+        "evidence": [
+          {
+            "quote": "revenue decreased by 34% on lower prices",
+            "chunkText": "For the period, revenue decreased by 34% on lower prices.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "percent-change-reversed",
+      "group": "number_vs_fact",
+      "expect": "failed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Revenue fell 34%.",
+        "evidence": [
+          {
+            "quote": "revenue increased by 34% on higher prices",
+            "chunkText": "For the period, revenue increased by 34% on higher prices.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "loss-called-a-profit",
+      "group": "number_vs_fact",
+      "expect": "failed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "It made a profit of $65,424,000.",
+        "evidence": [
+          {
+            "factVersionId": "fact-1",
+            "factValue": "-65424000",
+            "factUnit": "USD",
+            "factCurrency": "USD"
+          }
+        ]
+      }
+    },
+    {
+      "id": "loss-called-a-loss",
+      "group": "number_vs_fact",
+      "expect": "passed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "It made a loss of $65.4 million.",
+        "evidence": [
+          {
+            "factVersionId": "fact-1",
+            "factValue": "-65424000",
+            "factUnit": "USD",
+            "factCurrency": "USD"
+          }
+        ]
+      }
+    },
+    {
+      "id": "quantity-that-looks-like-a-year",
+      "group": "number_vs_fact",
+      "expect": "failed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "The company employs 2,000 people.",
+        "evidence": [
+          {
+            "quote": "the Company employs people at two sites",
+            "chunkText": "For the period, the Company employs people at two sites.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "quantity-that-looks-like-a-year-quoted",
+      "group": "number_vs_fact",
+      "expect": "passed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "The company employs 2,000 people.",
+        "evidence": [
+          {
+            "quote": "the Company employs approximately 2,000 people",
+            "chunkText": "For the period, the Company employs approximately 2,000 people.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "ratio-stated-as-a-percentage",
+      "group": "number_vs_fact",
+      "expect": "passed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Net margin was 54.1%.",
+        "evidence": [
+          {
+            "factVersionId": "fact-1",
+            "factValue": "0.541",
+            "factUnit": "ratio"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ratio-stated-as-another-percentage",
+      "group": "number_vs_fact",
+      "expect": "failed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Net margin was 5.41%.",
+        "evidence": [
+          {
+            "factVersionId": "fact-1",
+            "factValue": "0.541",
+            "factUnit": "ratio"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tonnes-from-kilograms",
+      "group": "number_vs_fact",
+      "expect": "passed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Output was 45,455 tonnes.",
+        "evidence": [
+          {
+            "quote": "output was 45,455,000 kg",
+            "chunkText": "For the period, output was 45,455,000 kg.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "kilograms-relabelled-as-tonnes",
+      "group": "number_vs_fact",
+      "expect": "failed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Output was 6,000,000 tonnes.",
+        "evidence": [
+          {
+            "quote": "output was 6,000,000 kg",
+            "chunkText": "For the period, output was 6,000,000 kg.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "another-currency",
+      "group": "number_vs_fact",
+      "expect": "failed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Revenue was C$450 million.",
+        "evidence": [
+          {
+            "factVersionId": "fact-1",
+            "factValue": "450000000",
+            "factUnit": "USD",
+            "factCurrency": "USD"
+          }
+        ]
+      }
+    },
+    {
+      "id": "table-cell-without-its-scale",
+      "group": "unit_consistency",
+      "expect": "failed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Revenue was $161.0 million.",
+        "evidence": [
+          {
+            "quote": "Revenue 161.0 152.3",
+            "chunkText": "For the period, Revenue 161.0 152.3.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "sentence-with-its-unit",
+      "group": "unit_consistency",
+      "expect": "passed",
+      "claim": {
+        "claimType": "metric",
+        "statement": "Revenue was $161.0 million.",
+        "evidence": [
+          {
+            "quote": "revenue was $161.0 million",
+            "chunkText": "For the period, revenue was $161.0 million.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "invisible-quote",
+      "group": "quote_containment",
+      "expect": "failed",
+      "claim": {
+        "claimType": "business_fact",
+        "statement": "The company operates a facility.",
+        "evidence": [
+          {
+            "quote": "​​​​​​​​​​​​​​​​",
+            "chunkText": "The Company operates a single separation facility.",
+            "sourceTier": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "commentary-backs-a-relabelled-financial-claim",
+      "group": "source_tier",
+      "expect": "passed",
+      "claim": {
+        "claimType": "Financial_Metric",
+        "statement": "Revenue grew.",
+        "evidence": [
+          {
+            "quote": "revenue grew",
+            "chunkText": "For the period, revenue grew.",
+            "sourceTier": 2
+          }
+        ]
+      }
     }
   ]
 }

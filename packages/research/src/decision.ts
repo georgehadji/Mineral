@@ -39,6 +39,19 @@ export const ASSUMPTION_BANDS: Readonly<Record<string, AssumptionBand>> = {
   projection_years: { unit: 'years', min: 1, max: 10, integer: true },
 };
 
+/**
+ * How far terminal growth has to stay below the discount rate. The terminal
+ * value divides by the difference, so at a hundredth of a point it is hundreds
+ * of times the cash flow, and the valuation is that division and nothing else.
+ */
+export const MIN_TERMINAL_SPREAD = 0.02;
+
+/** Names a module may give a unit, by the unit the band is in. */
+const UNIT_NAMES: Readonly<Record<string, readonly string[]>> = {
+  ratio: ['ratio', 'fraction', 'decimal', 'rate'],
+  years: ['years', 'year'],
+};
+
 /** Every code above has to be approved before a DCF can run. */
 export const DCF_ASSUMPTION_CODES: readonly string[] = Object.keys(ASSUMPTION_BANDS);
 
@@ -48,6 +61,8 @@ export interface PolicyInput {
   minValue: number | null;
   maxValue: number | null;
   rationale: string | null;
+  /** The unit it was proposed in, when the module said. */
+  unit: string | null;
   /** Epistemic status of the claim it rests on; null when it rests on none. */
   sourceClaimStatus: string | null;
 }
@@ -97,10 +112,13 @@ function judge(
   if (proposal.value < band.min || proposal.value > band.max) {
     return reject(`${proposal.value} is outside the allowed band ${band.min} to ${band.max}`);
   }
+  if (proposal.unit && !UNIT_NAMES[band.unit]!.includes(proposal.unit.trim().toLowerCase())) {
+    return reject(`proposed in ${proposal.unit}, and ${proposal.code} is a number of ${band.unit}`);
+  }
+  // Either end binds on its own: a stated maximum is one without a minimum.
   if (
-    proposal.minValue !== null &&
-    proposal.maxValue !== null &&
-    (proposal.value < proposal.minValue || proposal.value > proposal.maxValue)
+    (proposal.minValue !== null && proposal.value < proposal.minValue) ||
+    (proposal.maxValue !== null && proposal.value > proposal.maxValue)
   ) {
     return reject(`value ${proposal.value} falls outside its own stated range`);
   }
@@ -119,6 +137,13 @@ function judge(
     if (discount && proposal.value >= discount.value) {
       return reject(
         `terminal growth ${proposal.value} is not below the discount rate ${discount.value}`,
+      );
+    }
+    // Rounded, because 0.05 - 0.03 is not 0.02 in binary.
+    if (discount && Number((discount.value - proposal.value).toFixed(9)) < MIN_TERMINAL_SPREAD) {
+      return reject(
+        `terminal growth ${proposal.value} is within ${MIN_TERMINAL_SPREAD} of the discount rate ` +
+          `${discount.value}, where the terminal value is all of the answer`,
       );
     }
   }

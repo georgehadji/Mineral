@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import type { UUID } from '@mineral/domain';
-import { zodToJsonSchema, type Transport } from '@mineral/ai';
+import { sha256, zodToJsonSchema, type Transport } from '@mineral/ai';
 import { CalcResponseSchema, type CalcResponse } from '@mineral/schemas';
 import {
   DCF_ASSUMPTION_CODES,
@@ -13,6 +13,7 @@ import {
 } from '@mineral/research';
 import { inTransaction } from './client.ts';
 import { callModel } from './model-repository.ts';
+import { analyticsUrl, httpCalc, type CalcFn } from './calc-client.ts';
 import { recordCalculation } from './calc-repository.ts';
 import { ensureModuleDefinitions, registerPrompt, type Step } from './research-repository.ts';
 
@@ -48,13 +49,6 @@ export class DecisionError extends Error {
     this.name = 'DecisionError';
   }
 }
-
-/** The analytics service, as a seam. Keeps the tests off the network. */
-export type CalcFn = (
-  method: string,
-  inputs: Record<string, unknown>,
-  currency: string,
-) => Promise<unknown>;
 
 export interface DecideInput {
   runId: UUID;
@@ -93,9 +87,16 @@ const inlineStep: Step = (_name, fn) => fn();
 
 const SYNTHESIS_PROMPT_VERSION = '1.0.0';
 
-/** Facts a DCF may draw on, in the order a base cash flow is preferred. */
-const BASE_CASH_FLOW_CODES = ['free_cash_flow', 'operating_cash_flow'];
-const OPTIONAL_FACT_CODES = ['net_debt', 'shares_outstanding'];
+/** Reported figures the valuation draws on, and nothing it calculated earlier. */
+const VALUATION_FACT_CODES = [
+  'operating_cash_flow',
+  'capital_expenditure',
+  'free_cash_flow',
+  'total_debt',
+  'cash_and_equivalents',
+  'net_debt',
+  'shares_outstanding',
+];
 
 // --- loading ----------------------------------------------------------------
 
@@ -104,6 +105,8 @@ interface RunRow {
   asOfDate: string;
   legalName: string;
   commonName: string | null;
+  /** What the run was allowed to see. The valuation reads nothing else. */
+  factVersionIds: UUID[];
 }
 
 async function loadRun(pool: Pool, runId: UUID): Promise<RunRow> {
@@ -113,10 +116,13 @@ async function loadRun(pool: Pool, runId: UUID): Promise<RunRow> {
     status: string;
     legal_name: string;
     common_name: string | null;
+    fact_version_ids: string[] | null;
   }>(
-    `select r.subject_id, r.as_of_date::text, r.status, c.legal_name, c.common_name
+    `select r.subject_id, r.as_of_date::text, r.status, c.legal_name, c.common_name,
+            s.manifest->'factVersionIds' as fact_version_ids
        from research.runs r
        join core.companies c on c.id = r.subject_id
+       left join research.snapshots s on s.id = r.snapshot_id
       where r.id = $1`,
     [runId],
   );
@@ -130,6 +136,7 @@ async function loadRun(pool: Pool, runId: UUID): Promise<RunRow> {
     asOfDate: row.as_of_date,
     legalName: row.legal_name,
     commonName: row.common_name,
+    factVersionIds: row.fact_version_ids ?? [],
   };
 }
 
@@ -144,12 +151,17 @@ interface ProposalRow extends PolicyInput {
  * join is inner on purpose: a proposal with no source claim has no run to
  * belong to, and the runtime refuses to write one in the first place.
  */
-async function loadProposals(pool: Pool, runId: UUID, again = false): Promise<ProposalRow[]> {
+/**
+ * Approved ones too: approval is recorded before the valuation and the thesis,
+ * and a decision that failed after it has to find them when it is retried.
+ */
+async function loadProposals(pool: Pool, runId: UUID): Promise<ProposalRow[]> {
   const { rows } = await pool.query<{
     id: string;
     assumption_id: string;
     code: string;
     name: string;
+    unit: string | null;
     value: number;
     min_value: number | null;
     max_value: number | null;
@@ -157,22 +169,23 @@ async function loadProposals(pool: Pool, runId: UUID, again = false): Promise<Pr
     epistemic_status: string;
   }>(
     `select distinct on (a.id)
-            av.id, a.id as assumption_id, a.code, a.name,
+            av.id, a.id as assumption_id, a.code, a.name, a.unit,
             av.value_numeric::float8 as value,
             av.min_value::float8, av.max_value::float8,
             av.rationale, c.epistemic_status
        from valuation.assumption_versions av
        join valuation.assumptions a on a.id = av.assumption_id
        join research.claims c on c.id = av.source_claim_id
-      where c.run_id = $1 and av.status = any($2::text[])
+      where c.run_id = $1 and av.status in ('proposed', 'approved')
       order by a.id, av.version_no desc`,
-    [runId, again ? ['proposed', 'approved'] : ['proposed']],
+    [runId],
   );
   return rows.map((row) => ({
     assumptionVersionId: row.id,
     assumptionId: row.assumption_id,
     code: row.code,
     name: row.name,
+    unit: row.unit,
     value: row.value,
     minValue: row.min_value,
     maxValue: row.max_value,
@@ -191,47 +204,37 @@ interface FactRow {
   asOfDate: string | null;
 }
 
-async function loadValuationFacts(pool: Pool, subjectId: UUID): Promise<Map<string, FactRow>> {
-  const codes = [...BASE_CASH_FLOW_CODES, ...OPTIONAL_FACT_CODES];
-  const { rows } = await pool.query<{
-    code: string;
-    fact_version_id: string;
-    value: number;
-    currency: string | null;
-    period_start: string | null;
-    period_end: string | null;
-    as_of_date: string | null;
-  }>(
-    `select distinct on (fd.code)
-            fd.code, fv.id as fact_version_id, fv.numeric_value::float8 as value, fv.currency,
-            f.period_start::text, f.period_end::text, f.as_of_date::text
-       from evidence.facts f
+/**
+ * The reported figures in the run's snapshot, newest period first. Not the
+ * current ones: a run is reproducible only if deciding it again reads what it
+ * read. Calculated facts are left out because they are recomputed below --
+ * reusing one is how a restated debt figure once failed to reach the valuation.
+ */
+async function loadReportedFacts(pool: Pool, subjectId: UUID, factVersionIds: readonly UUID[]): Promise<FactRow[]> {
+  const { rows } = await pool.query<FactRow>(
+    `select fd.code, fv.id as "factVersionId", fv.numeric_value::float8 as value, fv.currency,
+            f.period_start::text as "periodStart", f.period_end::text as "periodEnd",
+            f.as_of_date::text as "asOfDate"
+       from evidence.fact_versions fv
+       join evidence.facts f on f.id = fv.fact_id
        join evidence.fact_definitions fd on fd.id = f.fact_definition_id
-       join evidence.fact_versions fv on fv.id = f.current_version_id
-      where f.entity_id = $1 and fv.numeric_value is not null and fd.code = any($2::text[])
-        -- A base cash flow is projected a year at a time, so it has to be a
-        -- year. The latest period is often a year-to-date: Ramaco's was six
-        -- months to 2026-06-30, and projecting it as annual halved the base.
-        and (fd.code <> all($3::text[]) or f.period_end - f.period_start between 350 and 380)
-      -- A balance (net debt) has an as-of date and no period end; sorting on
-      -- period_end alone would rank every balance below any flow-shaped row.
-      order by fd.code, coalesce(f.period_end, f.as_of_date) desc nulls last, f.as_of_date desc nulls last`,
-    [subjectId, codes, BASE_CASH_FLOW_CODES],
+      where fv.id = any($1::uuid[]) and f.entity_id = $2 and fd.code = any($3::text[])
+        and fv.numeric_value is not null and fv.extraction_method <> 'calculated'
+      order by coalesce(f.period_end, f.as_of_date) desc nulls last, f.as_of_date desc nulls last, fv.id`,
+    [factVersionIds, subjectId, VALUATION_FACT_CODES],
   );
-  return new Map(
-    rows.map((row) => [
-      row.code,
-      {
-        code: row.code,
-        factVersionId: row.fact_version_id,
-        value: row.value,
-        currency: row.currency,
-        periodStart: row.period_start,
-        periodEnd: row.period_end,
-        asOfDate: row.as_of_date,
-      },
-    ]),
-  );
+  return rows;
+}
+
+/**
+ * A base cash flow is projected a year at a time, so it has to be a year. The
+ * latest period is often a year-to-date: Ramaco's was six months to 2026-06-30,
+ * and projecting it as annual halved the base.
+ */
+function isAnnual(fact: FactRow): boolean {
+  if (!fact.periodStart || !fact.periodEnd) return false;
+  const days = (Date.parse(fact.periodEnd) - Date.parse(fact.periodStart)) / 86_400_000;
+  return days >= 350 && days <= 380;
 }
 
 interface FindingRow {
@@ -304,62 +307,47 @@ async function recordPolicy(
 }
 
 /**
- * The approved set under a name. One scenario per subject for now, called
- * `base`; alternatives are the scenario_model module's business, and that needs
- * more than one valuation method to compare (report J.11).
+ * The set this decision approved, as a row nothing edits afterwards. Deciding
+ * the same run again with the same approvals finds the row it wrote before.
  */
 async function ensureScenario(
   pool: Pool,
-  subjectId: UUID,
-  approved: readonly ProposalRow[],
-  asOfDate: string,
+  params: { subjectId: UUID; runId: UUID; approved: readonly ProposalRow[]; asOfDate: string },
 ): Promise<UUID> {
-  const { rows } = await pool.query<{ id: string }>(
-    `insert into valuation.scenarios (subject_type, subject_id, name, description)
-     values ('company', $1, 'base', $2)
-     on conflict (subject_id, name) do update set description = excluded.description
-     returning id`,
-    [subjectId, `Policy-approved assumptions as of ${asOfDate}`],
-  );
-  const scenarioId = rows[0]?.id;
-  if (!scenarioId) throw new DecisionError('could not open the base scenario');
-
-  for (const proposal of approved) {
-    // The trigger on this table refuses anything not already approved, which is
-    // why the update above happens first.
-    await pool.query(
-      `insert into valuation.scenario_assumptions
-         (scenario_id, assumption_id, assumption_version_id)
-       values ($1, $2, $3)
-       on conflict (scenario_id, assumption_id)
-         do update set assumption_version_id = excluded.assumption_version_id`,
-      [scenarioId, proposal.assumptionId, proposal.assumptionVersionId],
+  const members = params.approved.map((proposal) => proposal.assumptionVersionId).sort();
+  const key = [params.subjectId, params.runId, sha256(members.join('\n'))];
+  return inTransaction(pool, async (client) => {
+    const inserted = await client.query<{ id: string }>(
+      `insert into valuation.scenarios
+         (subject_type, subject_id, name, description, research_run_id, membership_hash)
+       values ('company', $1, 'base', $4, $2, $3)
+       on conflict on constraint scenarios_membership_key do nothing
+       returning id`,
+      [...key, `Policy-approved assumptions as of ${params.asOfDate}`],
     );
-  }
-  return scenarioId;
+    const created = inserted.rows[0]?.id;
+    if (!created) {
+      const { rows } = await client.query<{ id: string }>(
+        `select id from valuation.scenarios
+          where subject_id = $1 and name = 'base' and research_run_id = $2 and membership_hash = $3`,
+        key,
+      );
+      if (!rows[0]) throw new DecisionError('could not open the base scenario');
+      return rows[0].id;
+    }
+    // The trigger on this table refuses anything not already approved, which is
+    // why the policy is recorded before this.
+    await client.query(
+      `insert into valuation.scenario_assumptions (scenario_id, assumption_id, assumption_version_id)
+       select $1, av.assumption_id, av.id
+         from valuation.assumption_versions av where av.id = any($2::uuid[])`,
+      [created, members],
+    );
+    return created;
+  });
 }
 
 // --- valuation --------------------------------------------------------------
-
-function httpCalc(baseUrl: string): CalcFn {
-  return async (method, inputs, currency) => {
-    const response = await fetch(`${baseUrl}/calc/${method}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ inputs, currency }),
-    }).catch((error: Error) => {
-      throw new DecisionError(
-        `the analytics service at ${baseUrl} is not answering (${error.message}); start it with pnpm analytics`,
-      );
-    });
-    const body: unknown = await response.json();
-    if (!response.ok) {
-      const detail = (body as { detail?: unknown }).detail ?? body;
-      throw new DecisionError(`${method} failed: ${JSON.stringify(detail)}`);
-    }
-    return body;
-  };
-}
 
 interface ValuationOutcome {
   calculationRunId: UUID | null;
@@ -367,109 +355,105 @@ interface ValuationOutcome {
   skipped: string | null;
 }
 
-/**
- * One DCF over the approved set. Every number the engine receives is either an
- * approved assumption or a promoted fact revision, and the run records which
- * was which, so "why is it worth this" is answerable by query rather than by
- * reading a prompt.
- */
-/**
- * The valuation facts, with free cash flow for the year of the latest annual
- * operating cash flow when the filings carry that year's capex. Operating cash
- * flow alone leaves out the capex a miner lives on: Ramaco's 2025 was $2.0
- * million before $62.8 million of it. The free cash flow is computed by the
- * engine and recorded like any calculation, so it links back to both filings.
- * A free cash flow from another year never stands in for this one.
- */
-async function withFreeCashFlow(pool: Pool, subjectId: UUID, calc: CalcFn): Promise<Map<string, FactRow>> {
-  const facts = await loadValuationFacts(pool, subjectId);
-  const flow = facts.get('operating_cash_flow');
-  const free = facts.get('free_cash_flow');
-  if (!flow) return facts;
-  if (free?.periodStart === flow.periodStart && free?.periodEnd === flow.periodEnd) return facts;
+/** A figure the DCF consumes, with the reported revisions underneath it. */
+interface ValuationInput extends Omit<FactRow, 'code' | 'factVersionId'> {
+  /** Null when it was calculated from figures since superseded. */
+  factVersionId: UUID | null;
+  /** By role. Empty when the figure is itself reported. */
+  reported: Record<string, UUID>;
+}
 
-  const { rows } = await pool.query<{ fact_version_id: string; value: number }>(
-    `select fv.id as fact_version_id, fv.numeric_value::float8 as value
-       from evidence.facts f
-       join evidence.fact_definitions fd on fd.id = f.fact_definition_id
-       join evidence.fact_versions fv on fv.id = f.current_version_id
-      where f.entity_id = $1 and fd.code = 'capital_expenditure' and fv.numeric_value is not null
-        and f.period_start = $2::date and f.period_end = $3::date
-      limit 1`,
-    [subjectId, flow.periodStart, flow.periodEnd],
-  );
-  const capex = rows[0];
-  if (!capex) {
-    facts.delete('free_cash_flow');
-    return facts;
-  }
+const asReported = (fact: FactRow): ValuationInput => ({ ...fact, reported: {} });
 
+/** One engine ratio over two reported figures, recorded so it links to both. */
+async function derive(
+  pool: Pool,
+  params: { subjectId: UUID; runId: UUID; calc: CalcFn; output: string; from: readonly FactRow[] },
+): Promise<ValuationInput> {
+  const [first] = params.from;
+  const reported = Object.fromEntries(params.from.map((fact) => [fact.code, fact.factVersionId]));
   const response = CalcResponseSchema.parse(
-    await calc(
+    await params.calc(
       'ratios',
-      { operating_cash_flow: flow.value, capital_expenditure: capex.value },
-      flow.currency ?? 'USD',
+      Object.fromEntries(params.from.map((fact) => [fact.code, fact.value])),
+      first!.currency ?? 'USD',
     ),
   );
-  await recordCalculation(pool, {
-    subjectEntityId: subjectId,
+  const result = response.outputs.find((output) => output.code === params.output);
+  if (!result) throw new DecisionError(`the engine returned no ${params.output}`);
+  const period = { periodStart: first!.periodStart, periodEnd: first!.periodEnd, asOfDate: first!.asOfDate };
+  const recorded = await recordCalculation(pool, {
+    subjectEntityId: params.subjectId,
     response,
-    inputFactVersions: { operating_cash_flow: flow.factVersionId, capital_expenditure: capex.fact_version_id },
-    period: { periodStart: flow.periodStart, periodEnd: flow.periodEnd, asOfDate: flow.asOfDate },
+    inputFactVersions: reported,
+    period,
+    researchRunId: params.runId,
   });
-  return loadValuationFacts(pool, subjectId);
+  return {
+    ...period,
+    value: result.value,
+    currency: response.currency,
+    factVersionId: recorded.outputVersions[params.output] ?? null,
+    reported,
+  };
 }
 
 /**
- * The valuation facts, with net debt at the latest balance date that carries
- * both debt and cash. Computed by the engine and recorded like free cash flow,
- * so the equity bridge links back to both filings. Without such a date there
- * is no net debt, and the engine then reports no equity value at all: a
- * company's debt is not assumed to be zero because it was not found.
+ * Free cash flow for the year of the latest annual operating cash flow, when
+ * the filings carry that year's capex. Operating cash flow alone leaves out the
+ * capex a miner lives on: Ramaco's 2025 was $2.0 million before $62.8 million
+ * of it. A free cash flow from another year never stands in for this one.
+ *
+ * Always computed, never looked up. Whether a stored value is still right
+ * depends on every figure under it, and computing it again is one local call.
  */
-async function withNetDebt(
+async function freeCashFlow(
   pool: Pool,
-  subjectId: UUID,
-  calc: CalcFn,
-  facts: Map<string, FactRow>,
-): Promise<Map<string, FactRow>> {
-  const { rows } = await pool.query<{
-    as_of_date: string;
-    debt_id: string;
-    debt: number;
-    cash_id: string;
-    cash: number;
-    currency: string | null;
-  }>(
-    `select d.as_of_date::text, dv.id as debt_id, dv.numeric_value::float8 as debt,
-            cv.id as cash_id, cv.numeric_value::float8 as cash, dv.currency
-       from evidence.facts d
-       join evidence.fact_definitions dd on dd.id = d.fact_definition_id and dd.code = 'total_debt'
-       join evidence.fact_versions dv on dv.id = d.current_version_id
-       join evidence.facts c on c.entity_id = d.entity_id and c.as_of_date = d.as_of_date
-       join evidence.fact_definitions cd on cd.id = c.fact_definition_id and cd.code = 'cash_and_equivalents'
-       join evidence.fact_versions cv on cv.id = c.current_version_id
-      where d.entity_id = $1 and dv.numeric_value is not null and cv.numeric_value is not null
-      order by d.as_of_date desc
-      limit 1`,
-    [subjectId],
-  );
-  const balance = rows[0];
-  if (!balance) return facts;
-  if (facts.get('net_debt')?.asOfDate === balance.as_of_date) return facts;
+  facts: readonly FactRow[],
+  context: { subjectId: UUID; runId: UUID; calc: CalcFn },
+): Promise<ValuationInput | { missing: string }> {
+  const flow = facts.find((fact) => fact.code === 'operating_cash_flow' && isAnnual(fact));
+  const sameYear = (fact: FactRow) =>
+    !flow || (fact.periodStart === flow.periodStart && fact.periodEnd === flow.periodEnd);
 
-  const response = CalcResponseSchema.parse(
-    await calc('ratios', { total_debt: balance.debt, cash_and_equivalents: balance.cash }, balance.currency ?? 'USD'),
-  );
-  await recordCalculation(pool, {
-    subjectEntityId: subjectId,
-    response,
-    inputFactVersions: { total_debt: balance.debt_id, cash_and_equivalents: balance.cash_id },
-    period: { periodStart: null, periodEnd: null, asOfDate: balance.as_of_date },
-  });
-  return loadValuationFacts(pool, subjectId);
+  const capex = flow && facts.find((fact) => fact.code === 'capital_expenditure' && sameYear(fact));
+  if (flow && capex) return derive(pool, { ...context, output: 'free_cash_flow', from: [flow, capex] });
+
+  const filed = facts.find((fact) => fact.code === 'free_cash_flow' && isAnnual(fact) && sameYear(fact));
+  if (filed) return asReported(filed);
+  return {
+    missing: flow
+      ? `the latest annual operating_cash_flow (to ${flow.periodEnd}) has no capital_expenditure filed for the same year, so there is no free cash flow to project`
+      : 'no promoted annual free_cash_flow or operating_cash_flow fact to project from',
+  };
 }
 
+/**
+ * Net debt at the latest balance date that carries both debt and cash. Without
+ * such a date there is none, and the engine then reports no equity value at
+ * all: a company's debt is not assumed to be zero because it was not found.
+ */
+async function netDebt(
+  pool: Pool,
+  facts: readonly FactRow[],
+  context: { subjectId: UUID; runId: UUID; calc: CalcFn },
+): Promise<ValuationInput | null> {
+  const cash = new Map(
+    facts.filter((fact) => fact.code === 'cash_and_equivalents').map((fact) => [fact.asOfDate, fact]),
+  );
+  const debt = facts.find((fact) => fact.code === 'total_debt' && fact.asOfDate && cash.has(fact.asOfDate));
+  if (debt) {
+    return derive(pool, { ...context, output: 'net_debt', from: [debt, cash.get(debt.asOfDate)!] });
+  }
+  const filed = facts.find((fact) => fact.code === 'net_debt');
+  return filed ? asReported(filed) : null;
+}
+
+/**
+ * One DCF over the approved set. Every number the engine receives is an
+ * approved assumption or a figure from the run's snapshot, and the calculation
+ * run records which revision of each.
+ */
 async function runValuation(
   pool: Pool,
   params: {
@@ -477,6 +461,7 @@ async function runValuation(
     runId: UUID;
     scenarioId: UUID;
     approved: readonly ProposalRow[];
+    factVersionIds: readonly UUID[];
     calc: CalcFn;
   },
 ): Promise<ValuationOutcome> {
@@ -486,22 +471,12 @@ async function runValuation(
     return { calculationRunId: null, response: null, skipped: `policy approved no ${missing.join(', ')}` };
   }
 
-  const facts = await withFreeCashFlow(pool, params.subjectId, params.calc);
+  const facts = await loadReportedFacts(pool, params.subjectId, params.factVersionIds);
   // Free cash flow only. Operating cash flow is what capex is paid out of, and
   // projecting it as if it were the owners' leaves out the spending a miner
   // cannot skip; with no capex for the year there is nothing honest to project.
-  const baseCode = 'free_cash_flow';
-  const base = facts.get(baseCode);
-  if (!base) {
-    const flow = facts.get('operating_cash_flow');
-    return {
-      calculationRunId: null,
-      response: null,
-      skipped: flow
-        ? `the latest annual operating_cash_flow (to ${flow.periodEnd}) has no capital_expenditure filed for the same year, so there is no free cash flow to project`
-        : `no promoted annual ${BASE_CASH_FLOW_CODES.join(' or ')} fact to project from`,
-    };
-  }
+  const base = await freeCashFlow(pool, facts, params);
+  if ('missing' in base) return { calculationRunId: null, response: null, skipped: base.missing };
   // Growth applied to a loss grows the loss, and the result reads like a
   // valuation while measuring nothing: Ramaco's half-year burn projected at 8%
   // came out at minus $232 million. A company burning cash has no DCF value to
@@ -510,7 +485,7 @@ async function runValuation(
     return {
       calculationRunId: null,
       response: null,
-      skipped: `the latest annual ${baseCode} is ${base.value}; a discounted cash flow of a business that is not generating cash projects the burn, not a value`,
+      skipped: `the latest annual free_cash_flow is ${base.value}; a discounted cash flow of a business that is not generating cash projects the burn, not a value`,
     };
   }
 
@@ -524,13 +499,19 @@ async function runValuation(
     discount_rate: byCode.get('discount_rate')!.value,
     terminal_growth: byCode.get('terminal_growth')!.value,
   };
-  const inputFactVersions: Record<string, UUID> = { base_cash_flow: base.factVersionId };
-  const bridged = await withNetDebt(pool, params.subjectId, params.calc, facts);
-  for (const code of OPTIONAL_FACT_CODES) {
-    const fact = bridged.get(code);
-    if (!fact) continue;
-    inputs[code] = fact.value;
-    inputFactVersions[code] = fact.factVersionId;
+  const shares = facts.find((fact) => fact.code === 'shares_outstanding');
+  const figures: Record<string, ValuationInput | null> = {
+    base_cash_flow: base,
+    net_debt: await netDebt(pool, facts, params),
+    shares_outstanding: shares ? asReported(shares) : null,
+  };
+  const inputFactVersions: Record<string, UUID> = {};
+  const supportingFactVersions: Record<string, UUID> = {};
+  for (const [code, figure] of Object.entries(figures)) {
+    if (!figure) continue;
+    inputs[code] = figure.value;
+    if (figure.factVersionId) inputFactVersions[code] = figure.factVersionId;
+    Object.assign(supportingFactVersions, figure.reported);
   }
 
   const response = CalcResponseSchema.parse(
@@ -540,6 +521,7 @@ async function runValuation(
     subjectEntityId: params.subjectId,
     response,
     inputFactVersions,
+    supportingFactVersions,
     inputAssumptionVersions: Object.fromEntries(
       params.approved.map((proposal) => [proposal.code, proposal.assumptionVersionId]),
     ),
@@ -634,8 +616,8 @@ async function persistThesis(
   // version_no is assigned by the trigger, which locks core.entities first.
   const { rows } = await client.query<{ id: string; version_no: number }>(
     `insert into research.thesis_versions
-       (subject_type, subject_id, version_no, verdict, summary, confidence, research_run_id)
-     values ('company', $1, 0, $2, $3, $4, $5)
+       (subject_type, subject_id, version_no, verdict, summary, confidence, research_run_id, calculation_run_id)
+     values ('company', $1, 0, $2, $3, $4, $5, $6)
      returning id, version_no`,
     [
       params.subjectId,
@@ -643,6 +625,7 @@ async function persistThesis(
       params.output.summary,
       params.output.confidence,
       params.runId,
+      params.calculationRunId,
     ],
   );
   const thesis = rows[0];
@@ -686,7 +669,7 @@ async function persistThesis(
 export async function decide(pool: Pool, input: DecideInput): Promise<DecideResult> {
   const step = input.step ?? inlineStep;
   const calc =
-    input.calc ?? httpCalc(input.analyticsUrl ?? process.env.ANALYTICS_URL ?? 'http://127.0.0.1:8000');
+    input.calc ?? httpCalc(input.analyticsUrl ?? analyticsUrl());
 
   const run = await loadRun(pool, input.runId);
 
@@ -721,7 +704,7 @@ export async function decide(pool: Pool, input: DecideInput): Promise<DecideResu
     };
   }
 
-  const proposals = await loadProposals(pool, input.runId, input.again);
+  const proposals = await loadProposals(pool, input.runId);
   const decisions = await step('assumption-policy', async () => {
     const verdicts = applyPolicy(proposals);
     await recordPolicy(pool, proposals, verdicts);
@@ -735,7 +718,9 @@ export async function decide(pool: Pool, input: DecideInput): Promise<DecideResu
   const scenarioId =
     approved.length === 0
       ? null
-      : await step('scenario', () => ensureScenario(pool, run.subjectId, approved, run.asOfDate));
+      : await step('scenario', () => 
+          ensureScenario(pool, { subjectId: run.subjectId, runId: input.runId, approved, asOfDate: run.asOfDate }),
+        );
 
   const valuation: ValuationOutcome = scenarioId
     ? await step('valuation-calc', () =>
@@ -744,6 +729,7 @@ export async function decide(pool: Pool, input: DecideInput): Promise<DecideResu
           runId: input.runId,
           scenarioId,
           approved,
+          factVersionIds: run.factVersionIds,
           calc,
         }),
       )
@@ -760,7 +746,14 @@ export async function decide(pool: Pool, input: DecideInput): Promise<DecideResu
 
   const output = await step('final-synthesis', async () => {
     const promptVersionId = await ensureSynthesisPrompt(pool);
+    const usable = (thesis: ThesisOutput) =>
+      validateThesis(thesis, {
+        claimKeys: new Set(findings.map((finding) => finding.claimKey)),
+        assumptionCodes: approvedCodes,
+        hasValuation: valuation.calculationRunId !== null,
+      });
     const result = await callModel(pool, {
+      accept: usable,
       task: 'synthesis',
       system: SYNTHESIS_SYSTEM,
       user:
@@ -777,11 +770,7 @@ export async function decide(pool: Pool, input: DecideInput): Promise<DecideResu
       apiKey: input.apiKey,
       cacheOnly: input.cacheOnly,
     });
-    return validateThesis(result.value, {
-      claimKeys: new Set(findings.map((finding) => finding.claimKey)),
-      assumptionCodes: approvedCodes,
-      hasValuation: valuation.calculationRunId !== null,
-    });
+    return usable(result.value);
   });
 
   // First claim wins where two modules chose the same key; the synthesis cites

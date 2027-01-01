@@ -14,7 +14,10 @@ import { ASSUMPTION_BANDS, CORE_RECIPE } from '@mineral/research';
 import { createPool, inTransaction, type Pool } from './client.ts';
 import { runResearch } from './research-repository.ts';
 import { resolveCompany } from './identity-repository.ts';
-import { decide, type CalcFn } from './decision-repository.ts';
+import type { CalcFn } from './calc-client.ts';
+import { decide } from './decision-repository.ts';
+import { retryPipeline, runPipeline } from './pipeline.ts';
+import { recentRuns, runStatus } from './read-repository.ts';
 import { ensureFactDefinitions, upsertFact } from './facts.ts';
 
 const url = process.env.DATABASE_URL;
@@ -323,8 +326,8 @@ describe.skipIf(!url)('the decision layer', () => {
         const { rows } = await client.query<{ id: string }>(
           `insert into evidence.fact_versions
              (fact_id, numeric_value, unit, currency, observed_at, extraction_method,
-              source_document_version_id)
-           values ($1, $2::numeric, 'USD', 'USD', now(), 'xbrl', $3)
+              source_document_version_id, known_at)
+           values ($1, $2::numeric, 'USD', 'USD', now(), 'xbrl', $3, '2026-03-01')
            returning id`,
           [factId, String(value), documentVersionId],
         );
@@ -366,7 +369,7 @@ describe.skipIf(!url)('the decision layer', () => {
     );
     const document = await pool.query<{ id: string }>(
       `insert into evidence.documents (source_id, external_id, document_type, title, published_at)
-       values ($1, $2, '10-K', $3, now()) returning id`,
+       values ($1, $2, '10-K', $3, '2026-03-01Z') returning id`,
       [source.rows[0]!.id, `decide-test-${run}`, `Annual report (decide ${run})`],
     );
     await pool.query(
@@ -528,9 +531,7 @@ describe.skipIf(!url)('the decision layer', () => {
     );
     expect(stored.rows[0]!.status).toBe('rejected');
 
-    // The scenario still holds the discount rate approved earlier -- a refusal
-    // withdraws the new proposal, it does not unmake the standing one -- but
-    // the refused revision itself is nowhere in it.
+    // The refused revision is in no scenario.
     const scenario = await pool.query<{ count: string }>(
       `select count(*)::text as count from valuation.scenario_assumptions sa
          join valuation.scenarios s on s.id = sa.scenario_id
@@ -571,6 +572,37 @@ describe.skipIf(!url)('the decision layer', () => {
     expect(Number(rows[0]!.count)).toBe(0);
   });
 
+  /** A new run over whatever is on file now; deciding an old one reads its own snapshot. */
+  const freshRun = (asOfDate: string) => research(asOfDate, firstTransport);
+
+  /** The two ratios the valuation asks the engine for, and the DCF inputs it then sends. */
+  function engine(): { calc: CalcFn; dcf: () => Record<string, unknown> } {
+    let dcf: Record<string, unknown> = {};
+    return {
+      dcf: () => dcf,
+      calc: async (method, inputs, currency) => {
+        if (method !== 'ratios') {
+          dcf = inputs;
+          return calc(method, inputs, currency);
+        }
+        const [code, from] =
+          'total_debt' in inputs
+            ? (['net_debt', ['total_debt', 'cash_and_equivalents']] as const)
+            : (['free_cash_flow', ['operating_cash_flow', 'capital_expenditure']] as const);
+        const value = (inputs[from[0]] as number) - (inputs[from[1]] as number);
+        return {
+          method,
+          engine: 'ratios',
+          engine_version: '1.0.0',
+          currency,
+          inputs,
+          outputs: [{ code, name: code, value, unit: currency, inputs: [...from] }],
+          detail: {},
+        };
+      },
+    };
+  }
+
   it('values from the latest year\'s cash flow after capex, not an older free cash flow', async () => {
     // 2025 already has a free cash flow of 76.4M; 2026 has only the two filed lines.
     await plantFacts(
@@ -580,41 +612,18 @@ describe.skipIf(!url)('the decision layer', () => {
       ],
       2026,
     );
-    let base: unknown;
-    const withRatios: CalcFn = async (method, inputs, currency) => {
-      if (method !== 'ratios') {
-        base = inputs.base_cash_flow;
-        return calc(method, inputs, currency);
-      }
-      const flow = (inputs.operating_cash_flow as number) - (inputs.capital_expenditure as number);
-      return {
-        method,
-        engine: 'ratios',
-        engine_version: '1.0.0',
-        currency,
-        inputs,
-        outputs: [
-          {
-            code: 'free_cash_flow',
-            name: 'Free cash flow',
-            value: flow,
-            unit: currency,
-            inputs: ['operating_cash_flow', 'capital_expenditure'],
-          },
-        ],
-        detail: {},
-      };
-    };
+    const stubbed = engine();
+    const runId = await freshRun('2026-08-28');
+    await decide(pool, { runId, calc: stubbed.calc, transport: firstTransport, apiKey: 'test-key' });
 
-    await decide(pool, { runId: firstRunId, calc: withRatios, transport: firstTransport, apiKey: 'test-key', again: true });
-
-    expect(base).toBe(60_000_000);
+    expect(stubbed.dcf().base_cash_flow).toBe(60_000_000);
   });
 
   it('values nothing when the latest year has operating cash flow but no capex', async () => {
     await plantFacts([['operating_cash_flow', 120_000_000]], 2027);
 
-    const result = await decide(pool, { runId: firstRunId, calc, transport: firstTransport, apiKey: 'test-key', again: true });
+    const runId = await freshRun('2026-08-27');
+    const result = await decide(pool, { runId, calc, transport: firstTransport, apiKey: 'test-key' });
 
     expect(result.calculationRunId).toBeNull();
     expect(result.valuationSkipped).toMatch(/no capital_expenditure filed for the same year/);
@@ -636,32 +645,223 @@ describe.skipIf(!url)('the decision layer', () => {
       2028,
       'balance',
     );
-    let dcfInputs: Record<string, unknown> = {};
-    const engine: CalcFn = async (method, inputs, currency) => {
-      if (method !== 'ratios') {
-        dcfInputs = inputs;
-        return calc(method, inputs, currency);
-      }
-      const [code, value, from] =
-        'total_debt' in inputs
-          ? ['net_debt', (inputs.total_debt as number) - (inputs.cash_and_equivalents as number), ['total_debt', 'cash_and_equivalents']]
-          : ['free_cash_flow', (inputs.operating_cash_flow as number) - (inputs.capital_expenditure as number), ['operating_cash_flow', 'capital_expenditure']];
-      return {
-        method,
-        engine: 'ratios',
-        engine_version: '1.0.0',
-        currency,
-        inputs,
-        outputs: [{ code, name: code, value, unit: currency, inputs: from }],
-        detail: {},
-      };
-    };
-
-    const result = await decide(pool, { runId: firstRunId, calc: engine, transport: firstTransport, apiKey: 'test-key', again: true });
+    const stubbed = engine();
+    const runId = await freshRun('2026-08-26');
+    const result = await decide(pool, { runId, calc: stubbed.calc, transport: firstTransport, apiKey: 'test-key' });
 
     expect(result.calculationRunId).not.toBeNull();
-    expect(dcfInputs.base_cash_flow).toBe(100_000_000);
+    expect(stubbed.dcf().base_cash_flow).toBe(100_000_000);
     // Not the 35M planted for 2025: the bridge is the latest balance, 300M less 120M.
-    expect(dcfInputs.net_debt).toBe(180_000_000);
+    expect(stubbed.dcf().net_debt).toBe(180_000_000);
+    restatedRunId = runId;
+
+    // The run names every filed figure underneath, not only the two ratios.
+    const { rows } = await pool.query<{ role: string }>(
+      `select role from valuation.calculation_run_inputs
+        where calculation_run_id = $1 and fact_version_id is not null order by role`,
+      [result.calculationRunId],
+    );
+    expect(rows.map((row) => row.role)).toEqual([
+      'base_cash_flow',
+      'capital_expenditure',
+      'cash_and_equivalents',
+      'net_debt',
+      'operating_cash_flow',
+      'total_debt',
+    ]);
+  });
+
+  let restatedRunId: string;
+  const netDebtOnRecord = async () =>
+    (
+      await pool.query<{ value: number }>(
+        `select fv.numeric_value::float8 as value
+           from evidence.facts f
+           join evidence.fact_definitions fd on fd.id = f.fact_definition_id
+           join evidence.fact_versions fv on fv.id = f.current_version_id
+          where f.entity_id = $1 and fd.code = 'net_debt' and f.as_of_date = '2028-12-31'`,
+        [companyId],
+      )
+    ).rows[0]?.value;
+
+  it('carries restated capex and debt for the same dates into the next valuation', async () => {
+    await plantFacts([['capital_expenditure', 140_000_000]], 2028);
+    await plantFacts([['total_debt', 900_000_000]], 2028, 'balance');
+
+    const stubbed = engine();
+    const runId = await freshRun('2026-08-25');
+    await decide(pool, { runId, calc: stubbed.calc, transport: firstTransport, apiKey: 'test-key' });
+
+    expect(stubbed.dcf().base_cash_flow).toBe(10_000_000);
+    expect(stubbed.dcf().net_debt).toBe(780_000_000);
+    expect(await netDebtOnRecord()).toBe(780_000_000);
+  });
+
+  it('decides an old run on what that run saw, and leaves the current figures alone', async () => {
+    const stubbed = engine();
+    await decide(pool, { runId: restatedRunId, calc: stubbed.calc, transport: firstTransport, apiKey: 'test-key', again: true });
+
+    expect(stubbed.dcf().net_debt).toBe(180_000_000);
+    expect(await netDebtOnRecord()).toBe(780_000_000);
+  });
+
+  it('values nothing on assumptions an earlier run had approved', async () => {
+    const { projection_years: _dropped, ...partial } = GOOD_ASSUMPTIONS;
+    const transport = stub({ assumptions: partial });
+    const runId = await research('2026-08-24', transport);
+    const result = await decide(pool, { runId, calc: engine().calc, transport, apiKey: 'test-key' });
+
+    expect(result.valuationSkipped).toContain('projection_years');
+    const members = async (scenarioId: string) =>
+      (
+        await pool.query<{ code: string }>(
+          `select a.code from valuation.scenario_assumptions sa
+             join valuation.assumptions a on a.id = sa.assumption_id
+            where sa.scenario_id = $1 order by a.code`,
+          [scenarioId],
+        )
+      ).rows.map((row) => row.code);
+    expect(await members(result.scenarioId!)).toEqual(Object.keys(partial).sort());
+  });
+
+  it('gives a run dated before the filing nothing from it', async () => {
+    await expect(research('2019-06-30', firstTransport)).rejects.toThrow(/nothing to research/);
+  });
+
+  describe('the pipeline', () => {
+    const start = (asOfDate: string, transport: Transport, useCalc: CalcFn = engine().calc) =>
+      runPipeline(pool, { companyId, recipe: CORE_RECIPE, asOfDate, transport, apiKey: 'test-key', calc: useCalc });
+    const counted = (inner: Transport) => {
+      const transport = Object.assign(
+        (async (...args) => {
+          transport.calls += 1;
+          return inner(...args);
+        }) as Transport,
+        { calls: 0 },
+      );
+      return transport;
+    };
+    const claims = async (runId: string) =>
+      (
+        await pool.query<{ stored: number; keys: number }>(
+          `select count(*)::int as stored, count(distinct claim_key)::int as keys
+             from research.claims where run_id = $1`,
+          [runId],
+        )
+      ).rows[0]!;
+
+    it('answers two simultaneous starts with one run', async () => {
+      const transport = counted(stub({}));
+      const both = await Promise.all([start('2026-07-31', transport), start('2026-07-31', transport)]);
+
+      expect(both[0].research.runId).toBe(both[1].research.runId);
+      expect(both.map(({ research }) => research.status).sort()).toEqual(['completed', 'running']);
+      const worked = both.find(({ research }) => research.status === 'completed')!;
+      expect(worked.stages.map(({ stage, status }) => `${stage} ${status}`)).toEqual([
+        'verify completed',
+        'facilities completed',
+        'decide completed',
+      ]);
+      const { stored, keys } = await claims(worked.research.runId);
+      expect(stored).toBe(keys);
+      const { rows } = await pool.query<{ modules: number }>(
+        `select count(*)::int as modules from research.module_runs where run_id = $1`,
+        [worked.research.runId],
+      );
+      expect(rows[0]!.modules).toBe(CORE_RECIPE.modules.length);
+    });
+
+    it('resumes a failed run without asking again for what it already has', async () => {
+      const good = stub({});
+      let broken = true;
+      const transport = counted(async (url, init) => {
+        if (broken && init.body.includes('Propose these inputs')) {
+          return { status: 500, body: 'overloaded' };
+        }
+        return good(url, init);
+      });
+      await expect(start('2026-07-30', transport)).rejects.toThrow(/valuation_assumptions failed/);
+      const callsBefore = transport.calls;
+      const failed = (await recentRuns(pool, companyId, 1))[0]!;
+      expect(failed).toMatchObject({ status: 'failed', failure: 'internal' });
+
+      broken = false;
+      const result = await retryPipeline(pool, failed.runId, { transport, apiKey: 'test-key', calc: engine().calc });
+      expect(result.research?.runId).toBe(failed.runId);
+      // The module that failed, and the thesis.
+      expect(transport.calls - callsBefore).toBe(2);
+      expect(await runStatus(pool, failed.runId)).toMatchObject({ status: 'completed', failure: null });
+      const { stored, keys } = await claims(failed.runId);
+      expect(stored).toBe(keys);
+    });
+
+    it('refuses the writes of a worker whose run was taken over', async () => {
+      const good = stub({});
+      let runId = '';
+      const stalled: Transport = async (url, init) => {
+        await pool.query(`update research.runs set lease_token = gen_random_uuid() where id = $1`, [runId]);
+        return good(url, init);
+      };
+      await expect(
+        runPipeline(pool, {
+          companyId,
+          recipe: CORE_RECIPE,
+          asOfDate: '2026-07-29',
+          transport: stalled,
+          apiKey: 'test-key',
+          calc: engine().calc,
+          onStart: (id) => (runId = id),
+        }),
+      ).rejects.toThrow(/taken over by another process/);
+      expect((await claims(runId)).stored).toBe(0);
+      // The run is the new owner's to finish, so the old one did not close it.
+      expect((await runStatus(pool, runId))!.status).toBe('running');
+      await pool.query(`update research.runs set lease_expires_at = now() - interval '1 second' where id = $1`, [runId]);
+      expect((await runStatus(pool, runId))!.status).toBe('interrupted');
+    });
+
+    it('shows a decision that failed, and values the run when it is retried', async () => {
+      const transport = stub({
+        thesis: (context) => {
+          if (broken) return { verdict: 'bullish', summary: 'x', confidence: 0.5, nodes: [], edges: [] };
+          return defaultThesis(context);
+        },
+      });
+      let broken = true;
+      const { research, stages } = await start('2026-07-28', transport);
+      expect(stages.at(-1)).toMatchObject({ stage: 'decide', status: 'failed' });
+      const seen = (await runStatus(pool, research.runId))!;
+      expect(seen.status).toBe('completed');
+      expect(seen.stages.at(-1)).toMatchObject({ stage: 'decide', status: 'failed', failure: 'internal' });
+
+      broken = false;
+      const again = await retryPipeline(pool, research.runId, { transport, apiKey: 'test-key', calc: engine().calc });
+      // Verification is done and stays done; only the decision runs again.
+      expect(again.stages.map(({ status }) => status)).toEqual(['skipped', 'skipped', 'completed']);
+      const { rows } = await pool.query<{ calculation_run_id: string | null }>(
+        `select calculation_run_id from research.thesis_versions where research_run_id = $1`,
+        [research.runId],
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.calculation_run_id).not.toBeNull();
+    });
+
+    it('keeps an assumption that rests on an earlier module\'s finding', async () => {
+      const good = stub({});
+      const transport: Transport = async (url, init) => {
+        const answer = await good(url, init);
+        const key = `financial_quality_finding_${run}`;
+        if (!init.body.includes('Propose these inputs')) return answer;
+        return { ...answer, body: answer.body.replaceAll(/source_claim_key\\":\\"[^\\"]+/g, `source_claim_key\\":\\"${key}`) };
+      };
+      const { research } = await start('2026-07-27', transport);
+      const { rows } = await pool.query<{ key: string }>(
+        `select c.claim_key as key from valuation.assumption_versions av
+           join research.claims c on c.id = av.source_claim_id where c.run_id = $1`,
+        [research.runId],
+      );
+      expect(rows).toHaveLength(Object.keys(GOOD_ASSUMPTIONS).length);
+      expect(rows.every(({ key }) => key.includes('_finding_'))).toBe(true);
+    });
   });
 });

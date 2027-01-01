@@ -1,14 +1,19 @@
 import type { Pool, PoolClient } from 'pg';
 import type { UUID } from '@mineral/domain';
 import {
+  maxCostUsd,
   parseCall,
   prepareCall,
+  NotChargedError,
   sendCall,
+  usageOf,
+  type ModelOutcome,
   type ModelRequest,
   type PreparedCall,
   type Transport,
 } from '@mineral/ai';
 import { inTransaction } from './client.ts';
+import { reserveSpend, settleSpend, type ReserveOptions } from './spend-repository.ts';
 
 /**
  * The only place a model call meets SQL. Every call is logged to
@@ -31,6 +36,14 @@ export interface CallModelInput<T> extends ModelRequest<T> {
   apiKey?: string;
   /** Refuse a live call. A replay that misses is a failure, not a fresh call. */
   cacheOnly?: boolean;
+  /**
+   * Throws when the answer parses but breaks a rule of its caller. It runs
+   * before the answer is cached, because a cached answer is final: the same
+   * request gets it back every time.
+   */
+  accept?: (value: T) => void;
+  /** The daily budget; read from the environment when absent. */
+  spend?: ReserveOptions;
 }
 
 export interface CallModelResult<T> {
@@ -55,24 +68,36 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
   // Outside the try: a schema that cannot be expressed is a programming error,
   // not a failed call, and logging it as one would be misleading.
   const call = prepareCall(input);
+  let reservation: UUID | null = null;
+  let answered: string | null = null;
+
+  const read = (body: string) => {
+    const outcome = parseCall(call, body);
+    input.accept?.(outcome.value);
+    return outcome;
+  };
 
   try {
-    const cached = await readCache(pool, call.requestHash);
-    let responseBody: string;
+    const replayed = await replay(pool, call.requestHash, read);
+    const cached = replayed !== null;
     let latencyMs: number | null = null;
+    let outcome: ModelOutcome<T>;
+    let responseBody = '';
 
-    if (cached) {
-      responseBody = cached.response_body;
+    if (replayed) {
+      outcome = replayed;
     } else {
       if (input.cacheOnly) {
         throw new Error(`no cached response for request ${call.requestHash}`);
       }
+      reservation = await reserveSpend(pool, maxCostUsd(call), input.spend);
       const sent = await sendCall(call, { transport: input.transport, apiKey: input.apiKey });
       responseBody = sent.body;
+      answered = sent.body;
       latencyMs = sent.latencyMs;
+      outcome = read(responseBody);
     }
 
-    const outcome = parseCall(call, responseBody);
     // The provider reports what it charged, so cost is recorded rather than
     // estimated from a price table that would have to be kept current.
     // A cache hit cost nothing; its tokens stay recorded, so the saving is
@@ -81,6 +106,7 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
 
     const modelRunId = await inTransaction(pool, async (client) => {
       if (!cached) await writeCache(client, call, responseBody, outcome, outcome.costUsd);
+      if (reservation) await settleSpend(client, reservation, outcome.costUsd);
       return logModelRun(client, {
         input,
         call,
@@ -97,7 +123,7 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
     return {
       modelRunId,
       value: outcome.value,
-      cached: Boolean(cached),
+      cached,
       requestHash: call.requestHash,
       responseHash: outcome.responseHash,
       inputTokens: outcome.inputTokens,
@@ -106,18 +132,45 @@ export async function callModel<T>(pool: Pool, input: CallModelInput<T>): Promis
       latencyMs,
     };
   } catch (error) {
+    // Usage comes from the response itself: an answer that could not be read
+    // was charged for all the same.
+    const usage = answered === null ? null : usageOf(answered);
+    if (reservation) {
+      await settleSpend(pool, reservation, error instanceof NotChargedError ? 0 : (usage?.costUsd ?? null));
+    }
     await logModelRun(pool, {
       input,
       call,
       status: 'failed',
-      inputTokens: null,
-      outputTokens: null,
+      inputTokens: usage?.inputTokens ?? null,
+      outputTokens: usage?.outputTokens ?? null,
       responseHash: null,
-      costUsd: null,
+      costUsd: usage?.costUsd ?? null,
       latencyMs: null,
       error: { message: error instanceof Error ? error.message : String(error) },
     });
     throw error;
+  }
+}
+
+/**
+ * The cached answer, if there is one that still passes. One that does not was
+ * stored before it was checked, or the rules have moved since; either way it
+ * can only fail, so it goes and the provider is asked again. The log of the
+ * call that produced it is a separate table and stays.
+ */
+async function replay<R>(
+  pool: Pool,
+  requestHash: string,
+  read: (body: string) => R,
+): Promise<R | null> {
+  const cached = await readCache(pool, requestHash);
+  if (!cached) return null;
+  try {
+    return read(cached.response_body);
+  } catch {
+    await pool.query(`delete from research.model_cache where request_hash = $1`, [requestHash]);
+    return null;
   }
 }
 

@@ -83,6 +83,7 @@ describe('the shipped datasets', () => {
       'number_vs_fact',
       'quote_containment',
       'source_tier',
+      'unit_consistency',
     ]);
     // A rule measured only on cases it should fail proves nothing about false
     // positives, so every rule carries more than one case.

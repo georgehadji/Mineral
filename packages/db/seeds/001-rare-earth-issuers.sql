@@ -160,7 +160,7 @@ on conflict do nothing;
 -- US-registered: a coking-coal miner with an SEC CIK, developing the Brook
 -- Mine rare earth project in Wyoming as a byproduct of its coal reserves.
 select pg_temp.seed_issuer(
-  'Ramaco Resources, Inc.', 'Ramaco Resources', '1687187', 'US',
+  'Ramaco Resources, Inc.', 'Ramaco Resources', '0001687187', 'US',
   'https://ramacoresources.com', 'XNAS', 'METC', 'USD');
 
 -- US-registered under a Canadian holding company: primary listing is TSX
@@ -168,7 +168,7 @@ select pg_temp.seed_issuer(
 -- not to the listing it is recorded against (company_identifiers and
 -- listings are separate tables for exactly this reason).
 select pg_temp.seed_issuer(
-  'Ucore Rare Metals Inc.', 'Ucore Rare Metals', '1495651', 'CA',
+  'Ucore Rare Metals Inc.', 'Ucore Rare Metals', '0001495651', 'CA',
   'https://ucore.com', 'XTSX', 'UCU', 'CAD');
 
 -- Non-US issuer, no CIK: building the Eneabba rare earth refinery, the

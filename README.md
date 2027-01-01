@@ -43,7 +43,7 @@ hermetic. They never read `DATABASE_URL`: they delete what they plant by
 company, and the companies are real members of the universe, so they refuse any
 database whose name does not end in `_test`. `pnpm test:db` rebuilds that
 database from the migrations and seeds.
-Verified locally: 304 tests with a database, and 85 Python tests.
+Verified locally: 399 tests with a database, and 99 Python tests.
 
 Configuration lives in `.env`, which Git ignores. Copy the example and fill
 in what you have:
@@ -87,7 +87,9 @@ pnpm resolve "MP"
 
 Resolution walks a ladder from exact registry identifier to name prefix and
 reports which strategy matched. A query that matches several companies is
-returned as ambiguous rather than resolved to a guess. Every CIK in the seed
+returned as ambiguous rather than resolved to a guess: `600111` is tried both as
+a CIK and as a Shanghai ticker. An exchange can be named, as in `TSXV:UCU`, and
+one this project does not know is reported rather than ignored. Every CIK in the seed
 comes from the SEC registry file; fields that could not be verified against a
 primary source are left null.
 
@@ -105,9 +107,9 @@ pnpm ingest "MP" --forms 10-K,10-Q,20-F --limit 2 --since 2019-01-01
 ```
 
 Filings are stored as immutable document versions addressed by the SHA-256 of
-the bytes as fetched. Re-running the same ingest writes nothing: identical
-bytes hit the content hash, bytes re-rendered around the same text keep the
-standing version, and identical numbers match the current fact revision.
+the bytes as fetched. Re-running the same ingest writes nothing: a filing that
+reads the same as its latest version keeps it, however the bytes were
+re-rendered, and identical numbers match the current fact revision.
 Changed text adds a version rather than replacing one, and a restated number
 supersedes its predecessor instead of overwriting it.
 
@@ -143,7 +145,8 @@ Methods: `ratios`, `dcf`, `reverse_dcf`, `pe`, `ev_ebitda`, `ev_sales`,
 `fcf_yield`. `GET /methods` reports what each one accepts. An input the method
 does not take is refused rather than ignored, and a multiple on a negative
 denominator is refused rather than returned, because it would rank the deepest
-loss maker as the cheapest stock.
+loss maker as the cheapest stock. `ratios` returns every ratio that means
+something and lists the others under `not_meaningful` with the reason.
 
 ## Calculated facts
 
@@ -220,14 +223,25 @@ CALCULATED are not in its vocabulary: the validator assigns the first and the
 analytics engine the second. UNKNOWN with no evidence is a real answer and is
 accepted as one; anything else with no evidence is rejected.
 
+Each module declares what it needs from the filings, and is shown the forty
+passages that match best, with room kept for the newest filings. Figures are
+shown with the period they cover. The module run records which chunks it saw and
+how many it did not.
+
+A run sees only what was known on its date: filings published by then, and each
+figure as it stood then, before any later restatement.
+
 Runs are keyed by subject, recipe version, date and snapshot hash, so asking
 twice for the same thing returns the first run rather than writing a second. A
 run against a subject with no ingested evidence is refused outright, because an
 empty snapshot produces confident UNKNOWNs that read like findings.
 
-`pnpm research` runs `CORE_RECIPE`, the cheap path: seven modules, enough to
-reach a valuation. `DEEP_RECIPE` adds industry position, supply-chain position,
-project pipeline, management, competitive landscape, risks, catalysts and the
+`pnpm pipeline "MP"` runs all of it: research, verification, facilities and the
+decision, the same steps the web trigger takes. A run that stops part way is
+picked up where it stopped, and finished modules are not paid for twice.
+
+`pnpm research` runs `CORE_RECIPE`, the cheap path: nine modules, enough to
+reach a valuation. `DEEP_RECIPE` adds project pipeline, management, competitive landscape, risks, catalysts and the
 bear case, fifteen modules in all. The bear case runs last and argues against
 the proposed valuation inputs rather than the computed total, because an input
 is what the total is made of and is the more checkable thing to dispute.
@@ -269,8 +283,9 @@ pnpm decide "MP"
 rule in `packages/research/src/decision.ts` approves or refuses each one. A
 value outside its band, outside the range the proposal itself stated, without a
 rationale, or resting on a claim verification has thrown out is refused. A
-terminal growth at or above the discount rate is refused as a set, because the
-Gordon terminal value would be infinite or negative. Approval is recorded as
+terminal growth less than two points below the discount rate is refused as a set,
+because the Gordon terminal value would be infinite, negative, or the whole of
+the answer. Approval is recorded as
 `approved_by = 'policy'`: the model that proposed the number never approves it.
 
 **Scenario.** The approved revisions, held together under one name. A database
@@ -333,12 +348,33 @@ passer-by must not be able to do is spend money on model calls. The trigger runs
 research, then verification, then the decision, and returns as soon as the run
 row exists so the status page has something to show.
 
+Accounts are created by the operator. There is no sign-up page and the sign-up
+endpoint is closed, because an open one is a stranger's way to the model key:
+
+```bash
+pnpm user add someone@example.com
+```
+
+```bash
+pnpm user list
+```
+
+`pnpm user approve` links an account that existed before approval did, and
+`pnpm user remove` ends its sessions and deletes it. Signing in is limited per
+address and per account.
+
+One person may have one run going and start ten a day. Model calls share a
+budget of `MINERAL_DAILY_SPEND_USD` (default $1) per UTC day, over the web app
+and the CLIs together: each call reserves the most it could cost before it is
+sent, so the budget cannot be overrun by calls that go out together.
+
 On one machine there is no passer-by, so `MINERAL_LOCAL_OPERATOR` disconnects
 the sign-in rather than removing it: set it to an address and the app skips the
 session, attributes runs to that person's `core.users` row, and sends
 `/sign-in` back to the index. Unset it and Better Auth guards the trigger
 again, unchanged. It is opt-in for the obvious reason -- an environment that
-never sets it is closed, and a host anyone can reach must not set it.
+never sets it is closed. A production build ignores it, and `pnpm web` listens on
+this machine only.
 
 ## Supply chain
 
@@ -357,11 +393,13 @@ reaches both the mine and the motor.
 
 The seed carries no quantity. Stages and flows are definitions of the chain;
 who produces how much is measurement, and measurement arrives as a promoted
-fact with a filing under it. `recordProduction` is the entry point, and it
-demands a source document version rather than accepting a null one.
+fact with a filing under it. `pnpm production:record` is the entry point, and it
+demands the period, the basis (`actual`, `nameplate`, ...), the source document
+version and a quote that is really in it.
 
-`--measure` sends the measured quantities to the analytics engine and stores
-what comes back as a calculation run, with one `calculation_run_inputs` row per
+`--measure` converts the quantities to tonnes, picks the period most producers
+report on the same basis, names who has no such figure, and stores
+what the analytics engine answers as a calculation run, with one `calculation_run_inputs` row per
 producer revision. The page at `/supply-chain/ndpr_oxide` reads the index back
 from that run; it never computes one (invariant C.9). A stage nobody has
 measured shows a gap, because a bottleneck is the easiest claim in this domain
@@ -396,6 +434,18 @@ again writes nothing.
 
 Rules belong to a user: `pnpm monitor` creates the three default rules for the
 only account if there is one, and wants `--user <email>` otherwise.
+
+## Repairing older data
+
+```bash
+pnpm repair
+```
+
+Lists what earlier versions of this code left behind: figures without the day
+they became known, ratios over a negative denominator, filings read by an older
+extractor, valuations over replaced figures, theses from before the fixes. It
+changes nothing until `--apply`, which makes the two repairs that need no
+judgement and no download. Back the database up first.
 
 ## Evals
 

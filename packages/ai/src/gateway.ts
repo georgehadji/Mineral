@@ -24,6 +24,24 @@ export const ROUTING: Record<ModelTier, string> = {
   strong: 'anthropic/claude-opus-5',
 };
 
+/**
+ * The most a routed model charges, in dollars per million tokens, taken from
+ * OpenRouter's dearest regional endpoint (December 2026). Used only to reserve
+ * budget before a call; what is recorded is always what the provider reports.
+ * A model that is not listed is assumed to be the dearest one here.
+ */
+const PRICE_CEILING: Record<string, { input: number; output: number }> = {
+  [ROUTING.cheap]: { input: 1.1, output: 5.5 },
+  [ROUTING.strong]: { input: 5.5, output: 27.5 },
+};
+
+/** An upper estimate of one call: a token is never taken to exceed 3 bytes. */
+export function maxCostUsd(call: PreparedRequest): number {
+  const price = PRICE_CEILING[call.model] ?? PRICE_CEILING[ROUTING.strong]!;
+  const inputTokens = Buffer.byteLength(call.body) / 3;
+  return (inputTokens * price.input + call.maxTokens * price.output) / 1e6;
+}
+
 export type ModelTask = 'extraction' | 'classification' | 'synthesis' | 'verification';
 
 /**
@@ -86,6 +104,7 @@ export interface PreparedRequest {
   toolName: string;
   /** Null when the parameter is not sent at all; see TEMPERATURE. */
   temperature: number | null;
+  maxTokens: number;
   /** Exact bytes to send. */
   body: string;
   /** Cache key. Covers everything that can change the answer. */
@@ -99,13 +118,14 @@ export interface PreparedCall<T> extends PreparedRequest {
 export function prepareCall<T>(request: ModelRequest<T>): PreparedCall<T> {
   const model = request.model ?? modelFor(request.task);
   const toolName = request.toolName ?? DEFAULT_TOOL_NAME;
+  const maxTokens = request.maxTokens ?? DEFAULT_MAX_TOKENS;
   const body = buildRequestBody({
     model,
     system: request.system,
     user: request.user,
     toolName,
     schema: zodToJsonSchema(request.schema),
-    maxTokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
+    maxTokens,
     temperature: TEMPERATURE,
   });
   return {
@@ -113,6 +133,7 @@ export function prepareCall<T>(request: ModelRequest<T>): PreparedCall<T> {
     model,
     toolName,
     temperature: TEMPERATURE,
+    maxTokens,
     body,
     requestHash: sha256(`${OPENROUTER_PROVIDER}\n${body}`),
     schema: request.schema,
@@ -129,10 +150,31 @@ export type Transport = (
   init: { method: string; headers: Record<string, string>; body: string },
 ) => Promise<TransportResponse>;
 
+/** A long answer at the token limit takes minutes, not this many. */
+const CALL_TIMEOUT_MS = 5 * 60_000;
+
 const fetchTransport: Transport = async (url, init) => {
-  const response = await fetch(url, init);
+  let response: Response;
+  try {
+    response = await fetch(url, { ...init, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
+  } catch (error) {
+    // No connection means no request, so nothing was charged. Any other
+    // failure, a timeout above all, may have come after the model ran.
+    const code = ((error as Error).cause as { code?: string } | undefined)?.code;
+    const message = `openrouter could not be reached: ${code ?? (error as Error).message}`;
+    if (code === 'ENOTFOUND' || code === 'ECONNREFUSED' || code === 'EAI_AGAIN') throw new NotChargedError(message);
+    throw new Error(message, { cause: error });
+  }
   return { status: response.status, body: await response.text() };
 };
+
+/** A call that failed before the model ran, so it cost nothing. */
+export class NotChargedError extends Error {
+  override readonly name = 'NotChargedError';
+}
+
+/** Statuses a gateway gives when it stopped waiting for a model that may have run. */
+const MAY_HAVE_RUN = new Set([408, 504, 524]);
 
 export interface SendOptions {
   transport?: Transport;
@@ -145,7 +187,7 @@ export async function sendCall(
 ): Promise<{ body: string; latencyMs: number }> {
   const apiKey = options.apiKey ?? process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
-    throw new Error('OPENROUTER_API_KEY is not set; a live call needs one, a cached call does not');
+    throw new NotChargedError('OPENROUTER_API_KEY is not set; a live call needs one, a cached call does not');
   }
   const transport = options.transport ?? fetchTransport;
   const started = Date.now();
@@ -156,7 +198,8 @@ export async function sendCall(
   });
   const latencyMs = Date.now() - started;
   if (response.status !== 200) {
-    throw new Error(`openrouter returned ${response.status}: ${response.body.slice(0, 300)}`);
+    const message = `openrouter returned ${response.status}: ${response.body.slice(0, 300)}`;
+    throw MAY_HAVE_RUN.has(response.status) ? new Error(message) : new NotChargedError(message);
   }
   return { body: response.body, latencyMs };
 }

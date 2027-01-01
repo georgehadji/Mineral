@@ -25,6 +25,7 @@ def earnings_per_share(net_income: float, shares_outstanding: float) -> float:
 
 def price_to_earnings(price_per_share: float, earnings_per_share: float) -> float:
     """Price paid per unit of annual earnings."""
+    _require_positive("price per share", price_per_share)
     _require_positive("earnings per share", earnings_per_share)
     return price_per_share / earnings_per_share
 

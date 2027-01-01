@@ -63,6 +63,10 @@ describe('ticker', () => {
     expect(normalizeTicker('LYC.AX')).toEqual({ ticker: 'LYC.AX' });
   });
 
+  it('reads a numeric ticker, as Shanghai and Shenzhen use', () => {
+    expect(normalizeTicker('SZSE:000970')).toEqual({ ticker: '000970', exchange: 'SZSE' });
+  });
+
   it('rejects non-tickers', () => {
     expect(normalizeTicker('MP Materials')).toBeNull();
     expect(normalizeTicker('1801368')).toBeNull();
@@ -77,8 +81,12 @@ describe('exchange labels', () => {
     expect(toMic('ASX')).toBe('XASX');
   });
 
+  it('knows the exchanges the seeded issuers list on', () => {
+    expect(['TSX', 'TSXV', 'LSE', 'SSE', 'SZSE'].map(toMic)).toEqual(['XTSE', 'XTSX', 'XLON', 'XSHG', 'XSHE']);
+  });
+
   it('leaves unknown labels unmapped rather than guessing', () => {
-    expect(toMic('LSE')).toBeNull();
+    expect(toMic('XYZ')).toBeNull();
   });
 });
 

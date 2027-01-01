@@ -30,7 +30,7 @@ class CalcRequest(BaseModel):
     inputs: dict[str, CalcInput]
     #: Unit stamped on monetary outputs. The engine does no conversion, so the
     #: caller is responsible for every input already being in this currency.
-    currency: str = Field(default="USD", min_length=3, max_length=3)
+    currency: str = Field(default="USD", pattern="^[A-Z]{3}$")
 
 
 class CalcOutput(BaseModel):
@@ -41,6 +41,11 @@ class CalcOutput(BaseModel):
     inputs: list[str]
 
 
+class NotMeaningful(BaseModel):
+    code: str
+    reason: str
+
+
 class CalcResponse(BaseModel):
     method: str
     engine: str
@@ -48,6 +53,8 @@ class CalcResponse(BaseModel):
     currency: str
     inputs: dict[str, CalcInput]
     outputs: list[CalcOutput]
+    #: Results the inputs allow in form and not in sense, each with its reason.
+    not_meaningful: list[NotMeaningful] = []
     detail: dict[str, Any]
 
 
@@ -92,5 +99,6 @@ def calc(method: str, request: CalcRequest) -> CalcResponse:
             CalcOutput(code=o.code, name=o.name, value=o.value, unit=o.unit, inputs=list(o.inputs))
             for o in result.outputs
         ],
+        not_meaningful=[NotMeaningful(code=code, reason=reason) for code, reason in result.not_meaningful],
         detail=result.detail,
     )

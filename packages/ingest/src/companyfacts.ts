@@ -150,22 +150,16 @@ interface UnitEntry {
   fp?: string;
 }
 
-/**
- * One candidate per observable. The same period is re-reported across filings
- * and restated afterwards, so the latest-filed value wins; an earlier value
- * that disagrees becomes a superseded fact version at write time, not a
- * competing fact.
- */
-export function parseCompanyFacts(
-  json: unknown,
-  options: ParseCompanyFactsOptions = {},
-): XbrlFactCandidate[] {
+type Held = { candidate: XbrlFactCandidate; precedence: number };
+
+/** Every usable entry, grouped by the observable it reports. */
+function observations(json: unknown, options: ParseCompanyFactsOptions): Held[][] {
   const facts = (json as { facts?: Record<string, Record<string, { units?: Record<string, UnitEntry[]> }>> }).facts;
   if (!facts || typeof facts !== 'object') {
     throw new Error('companyfacts JSON has no facts block');
   }
   const accepted = new Set(options.units ?? ['USD']);
-  const best = new Map<string, { candidate: XbrlFactCandidate; precedence: number }>();
+  const groups = new Map<string, Held[]>();
 
   XBRL_CONCEPTS.forEach((concept, precedence) => {
     const units = facts[concept.taxonomy]?.[concept.concept]?.units;
@@ -176,19 +170,57 @@ export function parseCompanyFacts(
         const candidate = toCandidate(concept, unit, entry, options.since);
         if (!candidate) continue;
         const key = `${candidate.code}|${candidate.periodStart ?? ''}|${candidate.periodEnd ?? ''}|${candidate.asOfDate ?? ''}`;
-        const held = best.get(key);
-        if (!held || wins(candidate, precedence, held)) best.set(key, { candidate, precedence });
+        const group = groups.get(key);
+        if (group) group.push({ candidate, precedence });
+        else groups.set(key, [{ candidate, precedence }]);
       }
     }
   });
 
-  return [...best.values()]
-    .map((held) => held.candidate)
-    .sort((a, b) => {
-      const byCode = a.code.localeCompare(b.code);
-      if (byCode !== 0) return byCode;
-      return (a.periodEnd ?? a.asOfDate ?? '').localeCompare(b.periodEnd ?? b.asOfDate ?? '');
-    });
+  const end = ([{ candidate }]: [Held]) => candidate.periodEnd ?? candidate.asOfDate ?? '';
+  return [...groups.values()].sort((a, b) => {
+    const [first, second] = [a as [Held], b as [Held]];
+    const byCode = first[0].candidate.code.localeCompare(second[0].candidate.code);
+    return byCode !== 0 ? byCode : end(first).localeCompare(end(second));
+  });
+}
+
+const best = (held: readonly Held[]): Held =>
+  held.reduce((winner, next) => (wins(next.candidate, next.precedence, winner) ? next : winner));
+
+/**
+ * One candidate per observable: what the filings say now. The same period is
+ * re-reported across filings and restated afterwards, so the latest wins.
+ */
+export function parseCompanyFacts(
+  json: unknown,
+  options: ParseCompanyFactsOptions = {},
+): XbrlFactCandidate[] {
+  return observations(json, options).map((held) => best(held).candidate);
+}
+
+/**
+ * Every value each observable has had, oldest first within the observable, each
+ * with the filing that introduced it. A later filing that repeats a value is
+ * not news, so it adds nothing: `filedAt` is the day the value became known.
+ *
+ * Each step is what `parseCompanyFacts` would have returned on that day, so the
+ * last one always has the value it returns now.
+ */
+export function companyFactsHistory(
+  json: unknown,
+  options: ParseCompanyFactsOptions = {},
+): XbrlFactCandidate[] {
+  return observations(json, options).flatMap((held) => {
+    const history: XbrlFactCandidate[] = [];
+    let standing: Held | undefined;
+    for (const day of [...new Set(held.map(({ candidate }) => candidate.filedAt))].sort()) {
+      const filed = held.filter(({ candidate }) => candidate.filedAt === day);
+      standing = best(standing ? [standing, ...filed] : filed);
+      if (standing.candidate.value !== history.at(-1)?.value) history.push(standing.candidate);
+    }
+    return history;
+  });
 }
 
 /**
@@ -201,7 +233,7 @@ export function parseCompanyFacts(
 function wins(
   candidate: XbrlFactCandidate,
   precedence: number,
-  held: { candidate: XbrlFactCandidate; precedence: number },
+  held: Held,
 ): boolean {
   if (precedence !== held.precedence) return precedence < held.precedence;
   if (candidate.filedAt !== held.candidate.filedAt) return candidate.filedAt > held.candidate.filedAt;

@@ -16,7 +16,8 @@ import { ASSUMPTION_BANDS, CORE_RECIPE } from '@mineral/research';
 import { createPool, inTransaction, type Pool } from './client.ts';
 import { runResearch } from './research-repository.ts';
 import { resolveCompany } from './identity-repository.ts';
-import { decide, type CalcFn } from './decision-repository.ts';
+import type { CalcFn } from './calc-client.ts';
+import { decide } from './decision-repository.ts';
 import { ensureFactDefinitions, upsertFact } from './facts.ts';
 import { driftReport, ensureAlertRules, monitor } from './monitoring-repository.ts';
 
@@ -320,8 +321,8 @@ describe.skipIf(!url)('monitoring', () => {
         const { rows } = await client.query<{ id: string }>(
           `insert into evidence.fact_versions
              (fact_id, numeric_value, unit, currency, observed_at, extraction_method,
-              source_document_version_id)
-           values ($1, $2::numeric, 'USD', 'USD', now(), 'xbrl', $3)
+              source_document_version_id, known_at)
+           values ($1, $2::numeric, 'USD', 'USD', now(), 'xbrl', $3, '2026-03-01')
            returning id`,
           [factId, String(value), documentVersionId],
         );
@@ -380,7 +381,7 @@ describe.skipIf(!url)('monitoring', () => {
 
     const document = await pool.query<{ id: string }>(
       `insert into evidence.documents (source_id, external_id, document_type, title, published_at)
-       values ($1, $2, '10-K', $3, now()) returning id`,
+       values ($1, $2, '10-K', $3, '2026-03-01Z') returning id`,
       [sourceId, `monitor-10k-${run}`, `Annual report (monitor ${run})`],
     );
     documentId = document.rows[0]!.id;
@@ -502,8 +503,8 @@ describe.skipIf(!url)('monitoring', () => {
       const { rows } = await client.query<{ id: string }>(
         `insert into evidence.fact_versions
            (fact_id, numeric_value, unit, currency, observed_at, extraction_method,
-            source_document_version_id)
-         values ($1, $2::numeric, 'USD', 'USD', now(), 'xbrl', $3)
+            source_document_version_id, known_at)
+         values ($1, $2::numeric, 'USD', 'USD', now(), 'xbrl', $3, '2026-03-01')
          returning id`,
         [cashFlowFactId, '70000000', documentVersionId],
       );

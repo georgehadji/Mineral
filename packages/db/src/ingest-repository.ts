@@ -11,8 +11,8 @@ import {
 
 /**
  * Ingestion writes. Documents and their versions are immutable: a second
- * ingest of the same bytes adds nothing, and different bytes add a version
- * rather than overwriting one. Content hash is the only dedupe key.
+ * ingest of a filing that reads the same adds nothing, and one that reads
+ * differently from the latest version adds a version rather than overwriting.
  */
 
 type SubjectRole = 'subject' | 'issuer' | 'mentioned' | 'counterparty';
@@ -23,12 +23,15 @@ export interface IngestDocumentInput {
   canonicalUrl: string;
   documentType: string;
   title: string;
+  /** The day it was published. Stored as midnight UTC, whatever zone this runs in. */
   publishedAt?: string;
   /** Bytes exactly as fetched. Hashed unmodified. */
   content: string;
   mimeType: string;
   /** Searchable text, when it differs from the fetched bytes (HTML -> text). */
   text?: string;
+  /** What read that text out of the bytes, `EXTRACTOR_VERSION` for HTML. */
+  extractorVersion?: string;
   subjectEntityId?: UUID;
   subjectRole?: SubjectRole;
   chunkTargetChars?: number;
@@ -81,7 +84,7 @@ export async function ingestDocument(
       client,
       `insert into evidence.documents
          (source_id, canonical_url, external_id, document_type, title, publisher, published_at)
-       values ($1, $2, $3, $4, $5, $6, $7)
+       values ($1, $2, $3, $4, $5, $6, $7::date::timestamp at time zone 'UTC')
        on conflict (source_id, external_id) do nothing
        returning id`,
       [
@@ -111,18 +114,30 @@ export async function ingestDocument(
     // Energy Fuels' 10-Qs came back an hour apart as new bytes and identical
     // text. A version per fetch would double every chunk a module can cite, so
     // when the latest version already reads exactly this, it stands.
-    const unchanged = await client.query<{ id: string; version_no: number; content_hash: string; chunk_count: string }>(
-      `select dv.id, dv.version_no, dv.content_hash, count(dc.id)::text as chunk_count
+    //
+    // Read under a lock on the document, so that two ingests of one filing
+    // cannot both find the latest version out of date.
+    await client.query(`select 1 from evidence.documents where id = $1 for update`, [documentId]);
+    const latest = await client.query<{
+      id: string;
+      version_no: number;
+      content_hash: string;
+      extractor_version: string | null;
+      same_text: boolean;
+      chunk_count: string;
+    }>(
+      `select dv.id, dv.version_no, dv.content_hash, dv.extractor_version,
+              dv.raw_text is not distinct from $2 as same_text,
+              (select count(*) from evidence.document_chunks dc
+                where dc.document_version_id = dv.id)::text as chunk_count
          from evidence.document_versions dv
-         left join evidence.document_chunks dc on dc.document_version_id = dv.id
         where dv.document_id = $1
-          and dv.version_no = (select max(version_no) from evidence.document_versions where document_id = $1)
-          and md5(dv.raw_text) = md5($2)
-        group by dv.id, dv.version_no, dv.content_hash`,
+        order by dv.version_no desc
+        limit 1`,
       [documentId, text],
     );
-    const standing = unchanged.rows[0];
-    if (standing) {
+    const standing = latest.rows[0];
+    if (standing?.same_text) {
       return {
         documentId,
         documentVersionId: standing.id,
@@ -133,11 +148,16 @@ export async function ingestDocument(
       };
     }
 
+    // SEC does not change an accepted filing, so a text that differs under a
+    // newer extractor is the extractor's doing. The bytes cannot settle it:
+    // they differ between any two fetches.
+    const extractor = input.extractorVersion ?? null;
+    const changeKind = standing && standing.extractor_version !== extractor ? 're_extracted' : 'new_content';
     const inserted = await client.query<{ id: string; version_no: number }>(
       `insert into evidence.document_versions
-         (document_id, content_hash, storage_uri, mime_type, byte_size, raw_text)
-       values ($1, $2, $3, $4, $5, $6)
-       on conflict (document_id, content_hash) do nothing
+         (document_id, content_hash, storage_uri, mime_type, byte_size, raw_text,
+          extractor_version, change_kind)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)
        returning id, version_no`,
       [
         documentId,
@@ -146,48 +166,28 @@ export async function ingestDocument(
         input.mimeType,
         Buffer.byteLength(input.content),
         text,
+        extractor,
+        changeKind,
       ],
     );
-
-    const fresh = inserted.rows[0];
-    if (fresh) {
-      const chunks =
-        input.chunk === false ? [] : chunkText(text, { targetChars: input.chunkTargetChars ?? 2000 });
-      if (chunks.length > 0) {
-        await client.query(
-          `insert into evidence.document_chunks (document_version_id, chunk_index, text_content)
-           select $1, ordinality - 1, value
-             from unnest($2::text[]) with ordinality as t(value, ordinality)`,
-          [fresh.id, chunks],
-        );
-      }
-      return {
-        documentId,
-        documentVersionId: fresh.id,
-        versionNo: fresh.version_no,
-        contentHash,
-        created: true,
-        chunkCount: chunks.length,
-      };
+    const fresh = inserted.rows[0]!;
+    const chunks =
+      input.chunk === false ? [] : chunkText(text, { targetChars: input.chunkTargetChars ?? 2000 });
+    if (chunks.length > 0) {
+      await client.query(
+        `insert into evidence.document_chunks (document_version_id, chunk_index, text_content)
+         select $1, ordinality - 1, value
+           from unnest($2::text[]) with ordinality as t(value, ordinality)`,
+        [fresh.id, chunks],
+      );
     }
-
-    const { rows } = await client.query<{ id: string; version_no: number; chunk_count: string }>(
-      `select dv.id, dv.version_no, count(dc.id)::text as chunk_count
-         from evidence.document_versions dv
-         left join evidence.document_chunks dc on dc.document_version_id = dv.id
-        where dv.document_id = $1 and dv.content_hash = $2
-        group by dv.id, dv.version_no`,
-      [documentId, contentHash],
-    );
-    const existing = rows[0];
-    if (!existing) throw new Error('document version vanished between insert and read');
     return {
       documentId,
-      documentVersionId: existing.id,
-      versionNo: existing.version_no,
+      documentVersionId: fresh.id,
+      versionNo: fresh.version_no,
       contentHash,
-      created: false,
-      chunkCount: Number(existing.chunk_count),
+      created: true,
+      chunkCount: chunks.length,
     };
   });
 }
@@ -224,6 +224,8 @@ export interface IngestXbrlFactsResult {
   unchanged: number;
   /** Previously current revisions displaced by a restatement. */
   superseded: number;
+  /** Earlier values recorded as history, never having been current here. */
+  historical: number;
   /** What the promoted revisions are entitled to be called. */
   epistemicStatus: EpistemicStatus;
 }
@@ -231,9 +233,13 @@ export interface IngestXbrlFactsResult {
 /**
  * XBRL numbers go straight to promoted: they are the filer's own structured
  * submission, read deterministically, so no model proposes and no validator
- * is needed. A value that already matches the current revision writes nothing,
- * which is what makes re-ingestion idempotent; a value that differs supersedes
- * rather than overwrites.
+ * is needed. A value that is already on record writes nothing, which is what
+ * makes re-ingestion idempotent; a value that differs supersedes rather than
+ * overwrites.
+ *
+ * Candidates for one observable are its history, in the order the filings came
+ * out. The last becomes current. The ones before it are what a run dated
+ * between two filings has to see, so they are kept as superseded revisions.
  */
 export async function ingestXbrlFacts(
   pool: Pool,
@@ -251,44 +257,84 @@ export async function ingestXbrlFacts(
     let promoted = 0;
     let unchanged = 0;
     let superseded = 0;
+    let historical = 0;
 
+    const histories = new Map<string, XbrlFactCandidate[]>();
     for (const candidate of input.candidates) {
-      const definitionId = definitionIds.get(candidate.code);
-      if (!definitionId) throw new Error(`no fact definition for code ${candidate.code}`);
+      const { code, periodStart = '', periodEnd = '', asOfDate = '' } = candidate;
+      const key = [code, periodStart, periodEnd, asOfDate].join('|');
+      histories.set(key, [...(histories.get(key) ?? []), candidate]);
+    }
 
-      const factId = await upsertFact(client, input.companyEntityId, definitionId, candidate);
-      const current = await currentFactVersion(client, factId, candidate.value);
-      if (current?.same) {
-        unchanged += 1;
-        continue;
+    for (const history of histories.values()) {
+      history.sort((a, b) => a.filedAt.localeCompare(b.filedAt));
+      const { code } = history[0]!;
+      const definitionId = definitionIds.get(code);
+      if (!definitionId) throw new Error(`no fact definition for code ${code}`);
+
+      const factId = await upsertFact(client, input.companyEntityId, definitionId, history[0]!);
+      const latest = history.at(-1)!;
+      const current = await currentFactVersion(client, factId, {
+        value: latest.value,
+        unit: latest.unit,
+        currency: latest.currency ?? null,
+      });
+      // The current revision answers only for the last entry. A value may have
+      // been current twice, so every other revision answers for one entry too.
+      const spoken: UUID[] = current ? [current.id] : [];
+
+      for (const [index, candidate] of history.entries()) {
+        const last = index === history.length - 1;
+        const found = last
+          ? current?.same && current.id
+          : await supersededVersion(client, factId, candidate, spoken);
+        if (found) {
+          spoken.push(found);
+          // A revision recorded before its first filing was known carries a
+          // later date, or none.
+          await client.query(
+            `update evidence.fact_versions set known_at = $2::date
+              where id = $1 and known_at is distinct from $2::date`,
+            [found, candidate.filedAt],
+          );
+          unchanged += 1;
+          continue;
+        }
+
+        const { rows } = await client.query<{ id: string }>(
+          `insert into evidence.fact_versions
+             (fact_id, numeric_value, unit, currency, observed_at,
+              source_document_version_id, extraction_method, known_at, status)
+           values ($1, $2::numeric, $3, $4, now(), $5, 'xbrl', $6::date, $7)
+           returning id`,
+          [
+            factId,
+            String(candidate.value),
+            candidate.unit,
+            candidate.currency ?? null,
+            filingVersions.get(candidate.accession) ?? input.fallbackDocumentVersionId,
+            candidate.filedAt,
+            last ? 'candidate' : 'superseded',
+          ],
+        );
+        const versionId = rows[0]?.id;
+        if (!versionId) throw new Error(`could not write a revision for fact ${factId}`);
+        if (!last) {
+          spoken.push(versionId);
+          historical += 1;
+          continue;
+        }
+        await client.query(`select evidence.promote_fact_version($1, 'system')`, [versionId]);
+        promoted += 1;
+        if (current) superseded += 1;
       }
-
-      const { rows } = await client.query<{ id: string }>(
-        `insert into evidence.fact_versions
-           (fact_id, numeric_value, unit, currency, observed_at,
-            source_document_version_id, extraction_method)
-         values ($1, $2::numeric, $3, $4, now(), $5, 'xbrl')
-         returning id`,
-        [
-          factId,
-          String(candidate.value),
-          candidate.unit,
-          candidate.currency ?? null,
-          filingVersions.get(candidate.accession) ?? input.fallbackDocumentVersionId,
-        ],
-      );
-      const versionId = rows[0]?.id;
-      if (!versionId) throw new Error(`could not write a revision for fact ${factId}`);
-
-      await client.query(`select evidence.promote_fact_version($1, 'system')`, [versionId]);
-      promoted += 1;
-      if (current) superseded += 1;
     }
 
     return {
       promoted,
       unchanged,
       superseded,
+      historical,
       epistemicStatus: factEpistemicStatus({
         extractionMethod: 'xbrl',
         sourceTier: EDGAR_SOURCE.sourceTier,
@@ -296,6 +342,32 @@ export async function ingestXbrlFacts(
       }),
     };
   });
+}
+
+/** The stored revision that already records an earlier value, if there is one. */
+async function supersededVersion(
+  client: PoolClient,
+  factId: UUID,
+  candidate: XbrlFactCandidate,
+  except: readonly UUID[],
+): Promise<UUID | undefined> {
+  const { rows } = await client.query<{ id: string }>(
+    `select id from evidence.fact_versions
+      where fact_id = $1 and numeric_value = $2::numeric(38,12) and status = 'superseded'
+        and unit is not distinct from $5 and currency is not distinct from $6
+        and id <> all($3::uuid[])
+      order by (known_at is not distinct from $4::date) desc, version_no
+      limit 1`,
+    [
+      factId,
+      String(candidate.value),
+      except,
+      candidate.filedAt,
+      candidate.unit,
+      candidate.currency ?? null,
+    ],
+  );
+  return rows[0]?.id;
 }
 
 /** Newest stored version of each filing, so a fact cites the filing itself. */

@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import type { Transport } from '@mineral/ai';
 import { CORE_RECIPE } from '@mineral/research';
 import { createPool, type Pool } from './client.ts';
-import { runResearch } from './research-repository.ts';
+import { runResearch, RunRefusedError } from './research-repository.ts';
 import { promoteFacilities } from './ontology-repository.ts';
 import { resolveCompany } from './identity-repository.ts';
 
@@ -198,7 +198,7 @@ describe.skipIf(!url)('the module runtime', () => {
     );
     const document = await pool.query<{ id: string }>(
       `insert into evidence.documents (source_id, external_id, document_type, title, published_at)
-       values ($1, $2, '10-K', $3, now())
+       values ($1, $2, '10-K', $3, '2026-03-01Z')
        returning id`,
       [source.rows[0]!.id, externalId, `Annual report (test ${run})`],
     );
@@ -285,6 +285,34 @@ describe.skipIf(!url)('the module runtime', () => {
 
     // The LLM never writes a VERIFIED claim (invariant C.7, report G).
     expect(rows.every((row) => row.status !== 'VERIFIED')).toBe(true);
+  });
+
+  it('admits one of two runs a person starts at the same moment', async () => {
+    const user = await pool.query<{ id: string }>(
+      `insert into core.users (email) values ($1) returning id`,
+      [`runtime-${run}@example.test`],
+    );
+    const userId = user.rows[0]!.id;
+    try {
+      const start = (asOfDate: string) =>
+        runResearch(pool, {
+          companyId,
+          recipe: CORE_RECIPE,
+          asOfDate,
+          transport: honest,
+          apiKey: 'test-key',
+          userId,
+          limits: { active: 1, perDay: 10 },
+        });
+      const results = await Promise.allSettled([start('2026-07-01'), start('2026-07-02')]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const refused = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+      expect(refused.reason).toBeInstanceOf(RunRefusedError);
+      expect(refused.reason.refusal).toBe('run_active');
+    } finally {
+      await pool.query(`update research.runs set user_id = null where user_id = $1`, [userId]);
+      await pool.query(`delete from core.users where id = $1`, [userId]);
+    }
   });
 
   /**

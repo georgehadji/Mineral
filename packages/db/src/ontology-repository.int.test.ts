@@ -19,9 +19,11 @@ import {
   recordConcentration,
   recordProduction,
   stages,
+  comparable,
   supplyChain,
+  type ProducerView,
 } from './ontology-repository.ts';
-import type { CalcFn } from './decision-repository.ts';
+import type { CalcFn } from './calc-client.ts';
 
 const url = process.env.DATABASE_URL;
 
@@ -227,7 +229,7 @@ describe.skipIf(!url)('the supply chain', () => {
     );
     const document = await pool.query<{ id: string }>(
       `insert into evidence.documents (source_id, external_id, document_type, title, published_at)
-       values ($1, $2, '10-K', $3, now()) returning id`,
+       values ($1, $2, '10-K', $3, '2026-03-01Z') returning id`,
       [source.rows[0]!.id, `chain-test-${run}`, `Production disclosure (chain ${run})`],
     );
     const version = await pool.query<{ id: string }>(
@@ -342,6 +344,7 @@ describe.skipIf(!url)('the supply chain', () => {
         unit: 't',
         periodStart: '2025-01-01',
         periodEnd: '2025-12-31',
+        basis: 'actual',
         sourceDocumentVersionId: documentVersionId,
         quoteExcerpt: 'Separated NdPr oxide production for the year is set out in the table above.',
       });
@@ -361,7 +364,9 @@ describe.skipIf(!url)('the supply chain', () => {
       unit: 't',
       periodStart: '2025-01-01',
       periodEnd: '2025-12-31',
+      basis: 'actual',
       sourceDocumentVersionId: documentVersionId,
+      quoteExcerpt: 'Separated NdPr oxide production for the year is set out',
     });
     expect(again).toBe(producers[0]!.factVersionId);
   });
@@ -404,6 +409,44 @@ describe.skipIf(!url)('the supply chain', () => {
     expect(stored!.byProducer.map((row) => row.label)).toEqual(OUTPUT.map(([name]) => name));
   });
 
+  it('treats a corrected unit as a correction, and compares on one scale', async () => {
+    const [name] = OUTPUT[2]!;
+    const entry = {
+      companyId: companyIds.get(name)!,
+      materialCode: MATERIAL,
+      periodStart: '2025-01-01',
+      periodEnd: '2025-12-31',
+      basis: 'actual' as const,
+      sourceDocumentVersionId: documentVersionId,
+      quoteExcerpt: 'Separated NdPr oxide production for the year is set out',
+    };
+    const [before] = (await producersOf(pool, MATERIAL)).filter((p) => p.companyId === entry.companyId);
+    const inKilograms = await recordProduction(pool, { ...entry, quantity: 1000, unit: 'kg' });
+    expect(inKilograms).not.toBe(before!.factVersionId);
+
+    await recordProduction(pool, { ...entry, quantity: 1_000_000, unit: 'kg' });
+    const result = await recordConcentration(pool, { materialCode: MATERIAL, calc });
+    expect(result.outputs.find((output) => output.code === 'hhi')!.value).toBeCloseTo(0.46, 6);
+  });
+
+  it('refuses a unit it cannot weigh and a quote the filing does not hold', async () => {
+    const entry = {
+      companyId: companyIds.get(OUTPUT[0]![0])!,
+      materialCode: MATERIAL,
+      quantity: 5,
+      unit: 't',
+      periodStart: '2024-01-01',
+      periodEnd: '2024-12-31',
+      basis: 'actual' as const,
+      sourceDocumentVersionId: documentVersionId,
+      quoteExcerpt: 'Separated NdPr oxide production for the year is set out',
+    };
+    await expect(recordProduction(pool, { ...entry, unit: 'ton' })).rejects.toThrow(/"ton"/);
+    await expect(
+      recordProduction(pool, { ...entry, quoteExcerpt: 'we produced five tonnes last year' }),
+    ).rejects.toThrow(/quote is not in/);
+  });
+
   it('puts the producers and the index on the chain the page renders', async () => {
     const chain = await supplyChain(pool, MATERIAL);
     const measured = chain!.materials.find((material) => material.code === MATERIAL);
@@ -420,5 +463,52 @@ describe.skipIf(!url)('the supply chain', () => {
     expect(magnet).toBeDefined();
     expect(magnet!.producers).toEqual([]);
     expect(magnet!.concentration).toBeNull();
+  });
+});
+
+describe('comparable', () => {
+  const figure = (name: string, over: Partial<ProducerView> = {}): ProducerView => ({
+    companyId: name,
+    legalName: name,
+    commonName: null,
+    factVersionId: `${name}-v1`,
+    factCode: 'production_volume',
+    quantity: 1000,
+    unit: 't',
+    tonnes: 1000,
+    basis: 'actual',
+    periodStart: '2025-01-01',
+    periodEnd: '2025-12-31',
+    sourceDocumentVersionId: null,
+    ...over,
+  });
+  const lastYear = { periodStart: '2024-01-01', periodEnd: '2024-12-31' };
+
+  it('compares one period and one basis, and names who is missing', () => {
+    const chosen = comparable(
+      [
+        figure('A'),
+        figure('A', lastYear),
+        figure('B'),
+        figure('C', lastYear),
+        figure('D', { basis: 'nameplate' }),
+        figure('E', { basis: null }),
+      ],
+      { basis: 'actual' },
+    );
+    expect(chosen.producers.map((p) => p.legalName)).toEqual(['A', 'B']);
+    expect(chosen).toMatchObject({ periodEnd: '2025-12-31', missing: ['C', 'D', 'E'] });
+  });
+
+  it('refuses years that do not match', () => {
+    expect(() => comparable([figure('A'), figure('B', lastYear)], { basis: 'actual' })).toThrow(
+      /no two producers report actual output for the same period/,
+    );
+  });
+
+  it('refuses a unit it does not know by name', () => {
+    expect(() =>
+      comparable([figure('A'), figure('B', { unit: 'drums', tonnes: null })], { basis: 'actual' }),
+    ).toThrow(/B reports 1000 drums/);
   });
 });

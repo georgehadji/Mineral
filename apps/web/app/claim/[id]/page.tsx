@@ -2,11 +2,12 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { claimDetail } from '@mineral/db';
 import { pool } from '../../../lib/pool';
-import { day, exact, pct, stamp } from '../../../lib/format';
+import { isUuid, day, exact, pct, stamp } from '../../../lib/format';
 import { Status, Tier } from '../../ui';
 
 export default async function ClaimPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  if (!isUuid(id)) notFound();
   const claim = await claimDetail(pool, id);
   if (!claim) notFound();
 

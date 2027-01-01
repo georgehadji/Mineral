@@ -2,7 +2,7 @@
 // their real .ts extension (tsconfig: allowImportingTsExtensions).
 import { createPool } from './client.ts';
 import { recordConcentration, supplyChain } from './ontology-repository.ts';
-import { DecisionError, type CalcFn } from './decision-repository.ts';
+import { httpCalc } from './calc-client.ts';
 
 /**
  * Read a supply chain, and measure how concentrated one point in it is.
@@ -23,37 +23,20 @@ if (!code || code.startsWith('--')) {
   process.exit(2);
 }
 
-function httpCalc(baseUrl: string): CalcFn {
-  return async (method, inputs, currency) => {
-    const response = await fetch(`${baseUrl}/calc/${method}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ inputs, currency }),
-    }).catch((error: Error) => {
-      throw new DecisionError(
-        `the analytics service at ${baseUrl} is not answering (${error.message}); start it with pnpm analytics`,
-      );
-    });
-    const body: unknown = await response.json();
-    if (!response.ok) {
-      const detail = (body as { detail?: unknown }).detail ?? body;
-      throw new DecisionError(`${method} failed: ${JSON.stringify(detail)}`);
-    }
-    return body;
-  };
-}
-
 const pool = createPool();
 try {
   if (measure) {
-    const calc = httpCalc(process.env.ANALYTICS_URL ?? 'http://127.0.0.1:8000');
+    const calc = httpCalc();
     const result = await recordConcentration(pool, { materialCode: code, calc });
-    for (const producer of result.producers) {
+    const { basis, periodStart, periodEnd, producers, missing } = result.comparison;
+    console.log(`${basis} output, ${periodStart ?? '?'} to ${periodEnd ?? '?'}`);
+    for (const producer of producers) {
       console.log(
         `  ${(producer.commonName ?? producer.legalName).padEnd(24)} ` +
           `${producer.quantity} ${producer.unit ?? ''}`,
       );
     }
+    if (missing.length > 0) console.log(`  no comparable figure: ${missing.join(', ')}`);
     for (const output of result.outputs) {
       console.log(`\n${output.code.padEnd(20)} ${output.value}`);
     }

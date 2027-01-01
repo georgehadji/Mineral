@@ -114,7 +114,11 @@ export default async function SupplyChainPage({
         </p>
       ) : (
         measured.map((material) => {
-          const total = material.producers.reduce((sum, row) => sum + row.quantity, 0);
+          // Shares are the stored run's. Dividing what is listed here would add
+          // up figures for different periods, bases and units.
+          const shares = new Map(
+            material.concentration?.byProducer.map((row) => [row.label, row.share]),
+          );
           return (
             <section key={material.materialId}>
               <h3>{material.name}</h3>
@@ -132,6 +136,15 @@ export default async function SupplyChainPage({
                     {stamp(material.concentration.calculatedAt)} · run{' '}
                     <code>{material.concentration.calculationRunId.slice(0, 8)}</code>
                   </p>
+                  {material.concentration.basis && (
+                    <p className="sub">
+                      Compares {material.concentration.basis} output for{' '}
+                      {material.concentration.periodStart ?? '?'} to{' '}
+                      {material.concentration.periodEnd ?? '?'}.
+                      {material.concentration.missing.length > 0 &&
+                        ` No comparable figure for ${material.concentration.missing.join(', ')}.`}
+                    </p>
+                  )}
                 </>
               ) : (
                 <p className="sub">
@@ -150,29 +163,37 @@ export default async function SupplyChainPage({
                   </tr>
                 </thead>
                 <tbody>
-                  {material.producers.map((producer) => (
-                    <tr key={producer.factVersionId}>
-                      <td>
-                        <Link href={`/company/${producer.companyId}`}>
-                          {producer.commonName ?? producer.legalName}
-                        </Link>
-                      </td>
-                      <td className="num">
-                        {exact(producer.quantity)} {producer.unit ?? ''}
-                      </td>
-                      <td className="num">{total > 0 ? pct(producer.quantity / total) : '--'}</td>
-                      <td className="sub">{producer.periodEnd ?? '--'}</td>
-                      <td>
-                        {producer.sourceDocumentVersionId ? (
-                          <Link href={`/document/${producer.sourceDocumentVersionId}`}>
-                            the filing it was read from
+                  {material.producers.map((producer) => {
+                    const share = shares.get(producer.commonName ?? producer.legalName);
+                    return (
+                      <tr key={producer.factVersionId}>
+                        <td>
+                          <Link href={`/company/${producer.companyId}`}>
+                            {producer.commonName ?? producer.legalName}
                           </Link>
-                        ) : (
-                          <span className="sub">none</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className="num">
+                          {exact(producer.quantity)} {producer.unit ?? ''}
+                        </td>
+                        <td className="num">{share === undefined ? '--' : pct(share)}</td>
+                        <td className="sub">
+                          {producer.periodStart && producer.periodEnd
+                            ? `${producer.periodStart} to ${producer.periodEnd}`
+                            : (producer.periodEnd ?? '--')}
+                          {producer.basis ? `, ${producer.basis}` : ', basis not recorded'}
+                        </td>
+                        <td>
+                          {producer.sourceDocumentVersionId ? (
+                            <Link href={`/document/${producer.sourceDocumentVersionId}`}>
+                              the filing it was read from
+                            </Link>
+                          ) : (
+                            <span className="sub">none</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </section>

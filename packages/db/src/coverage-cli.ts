@@ -33,6 +33,8 @@ type Concepts = Record<string, { units?: Record<string, Entry[]> }>;
 const ANNUAL = ['10-K', '20-F'];
 const ALL = [...ANNUAL, '10-Q', '6-K'];
 const FORMS = new Set(ALL);
+/** An amendment stands in for the filing it amends: 10-K/A is an annual report. */
+const base = (form: string) => form.replace(/\/A$/, '');
 
 const pool = createPool();
 try {
@@ -54,10 +56,10 @@ try {
     const entriesOf = (concept: string) =>
       Object.values(gaap[concept]?.units ?? {})
         .flat()
-        .filter((entry) => entry.accn && entry.form && FORMS.has(entry.form));
+        .filter((entry) => entry.accn && entry.form && FORMS.has(base(entry.form)));
     const all = Object.keys(gaap).flatMap(entriesOf);
     const latest = (forms: string[]) =>
-      all.filter((e) => forms.includes(e.form!)).sort((a, b) => b.filed!.localeCompare(a.filed!))[0];
+      all.filter((e) => forms.includes(base(e.form!))).sort((a, b) => b.filed!.localeCompare(a.filed!))[0];
     if (!latest(ALL)) {
       console.log(`${name}: no ${ALL.join(', ')} in its companyfacts`);
       continue;
@@ -72,7 +74,7 @@ try {
         never.push(code);
         continue;
       }
-      const interim = entries.some((e) => !ANNUAL.includes(e.form!));
+      const interim = entries.some((e) => !ANNUAL.includes(base(e.form!)));
       const expected = latest(interim ? ALL : ANNUAL)!;
       if (entries.some((e) => e.accn === expected.accn)) continue;
 

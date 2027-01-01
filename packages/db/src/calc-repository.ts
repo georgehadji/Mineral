@@ -40,6 +40,12 @@ export interface RecordCalculationInput {
    * a growth rate and a year count that the method never sees by those names.
    */
   inputAssumptionVersions?: Readonly<Record<string, UUID>>;
+  /**
+   * Reported revisions behind an input that was itself calculated, by the role
+   * they played. Recorded on the run so its lineage is exact: a derived value
+   * that came out unchanged keeps the edges of every run that produced it.
+   */
+  supportingFactVersions?: Readonly<Record<string, UUID>>;
   /** Slice of time the derived facts belong to. */
   period?: FactPeriod;
   researchRunId?: UUID | null;
@@ -56,6 +62,8 @@ export interface RecordCalculationResult {
   superseded: number;
   /** Derivation edges written, derived revision to input revision. */
   derivations: number;
+  /** The fact revision holding each output. Empty when nothing was promoted. */
+  outputVersions: Readonly<Record<string, UUID>>;
   /** What the promoted revisions are entitled to be called. */
   epistemicStatus: EpistemicStatus;
 }
@@ -80,6 +88,18 @@ export async function recordCalculation(
     const calculationRunId = await insertRun(client, input);
     await linkRunInputs(client, calculationRunId, input);
 
+    const epistemicStatus = factEpistemicStatus({ extractionMethod: 'calculated', status: 'promoted' });
+    // A result computed from a superseded figure is a true record of an old
+    // calculation and a false statement of the current one. The run is kept;
+    // the fact is not touched.
+    if (!(await inputsAreCurrent(client, input))) {
+      return {
+        calculationRunId, promoted: 0, unchanged: 0, superseded: 0, derivations: 0,
+        outputVersions: {}, epistemicStatus,
+      };
+    }
+
+    const knownAt = await inputsKnownAt(client, input);
     const definitionIds = await ensureFactDefinitions(
       client,
       response.outputs.map((output) => ({
@@ -91,9 +111,12 @@ export async function recordCalculation(
       })),
     );
 
+    await withdraw(client, input);
+
     // Revisions produced by this run, so a later output can derive from an
     // earlier one. Methods that do this have to emit the input first.
     const sources = new Map<string, UUID>(Object.entries(input.inputFactVersions ?? {}));
+    const outputVersions: Record<string, UUID> = {};
     let promoted = 0;
     let unchanged = 0;
     let superseded = 0;
@@ -104,7 +127,12 @@ export async function recordCalculation(
       if (!definitionId) throw new Error(`no fact definition for code ${output.code}`);
 
       const factId = await upsertFact(client, input.subjectEntityId, definitionId, input.period ?? {});
-      const current = await currentFactVersion(client, factId, output.value);
+      const currency = output.unit === response.currency ? response.currency : null;
+      const current = await currentFactVersion(client, factId, {
+        value: output.value,
+        unit: output.unit,
+        currency,
+      });
       let versionId: UUID;
 
       if (current?.same) {
@@ -113,14 +141,15 @@ export async function recordCalculation(
       } else {
         const { rows } = await client.query<{ id: string }>(
           `insert into evidence.fact_versions
-             (fact_id, numeric_value, unit, currency, observed_at, extraction_method)
-           values ($1, $2::numeric, $3, $4, now(), 'calculated')
+             (fact_id, numeric_value, unit, currency, observed_at, extraction_method, known_at)
+           values ($1, $2::numeric, $3, $4, now(), 'calculated', $5::date)
            returning id`,
           [
             factId,
             String(output.value),
             output.unit,
-            output.unit === response.currency ? response.currency : null,
+            currency,
+            knownAt,
           ],
         );
         const written = rows[0]?.id;
@@ -133,6 +162,7 @@ export async function recordCalculation(
 
       derivations += await linkDerivation(client, versionId, output.inputs, sources, calculationRunId);
       sources.set(output.code, versionId);
+      outputVersions[output.code] = versionId;
     }
 
     return {
@@ -141,9 +171,25 @@ export async function recordCalculation(
       unchanged,
       superseded,
       derivations,
-      epistemicStatus: factEpistemicStatus({ extractionMethod: 'calculated', status: 'promoted' }),
+      outputVersions,
+      epistemicStatus,
     };
   });
+}
+
+async function inputsAreCurrent(client: PoolClient, input: RecordCalculationInput): Promise<boolean> {
+  const ids = [
+    ...Object.values(input.inputFactVersions ?? {}),
+    ...Object.values(input.supportingFactVersions ?? {}),
+  ];
+  const { rows } = await client.query(
+    `select 1 from evidence.fact_versions fv
+       join evidence.facts f on f.id = fv.fact_id
+      where fv.id = any($1::uuid[]) and f.current_version_id is distinct from fv.id
+      limit 1`,
+    [ids],
+  );
+  return rows.length === 0;
 }
 
 async function insertRun(client: PoolClient, input: RecordCalculationInput): Promise<UUID> {
@@ -162,12 +208,64 @@ async function insertRun(client: PoolClient, input: RecordCalculationInput): Pro
       response.engine,
       response.engine_version,
       JSON.stringify({ currency: response.currency, inputs: response.inputs }),
-      JSON.stringify({ outputs: response.outputs, detail: response.detail }),
+      JSON.stringify({
+        outputs: response.outputs,
+        not_meaningful: response.not_meaningful ?? [],
+        detail: response.detail,
+      }),
     ],
   );
   const id = rows[0]?.id;
   if (!id) throw new Error('could not record the calculation run');
   return id;
+}
+
+/**
+ * The day a result could first have been worked out: when the last of its
+ * inputs became known, and not before the date of the run that made the
+ * assumptions in it. Null when any input's day is unknown.
+ */
+async function inputsKnownAt(client: PoolClient, input: RecordCalculationInput): Promise<string | null> {
+  const { rows } = await client.query<{ known_at: string | null }>(
+    `select case when bool_or(fv.known_at is null) then null
+                 else greatest(max(fv.known_at),
+                               (select as_of_date from research.runs where id = $2)) end::text as known_at
+       from evidence.fact_versions fv where fv.id = any($1::uuid[])`,
+    [
+      [...Object.values(input.inputFactVersions ?? {}), ...Object.values(input.supportingFactVersions ?? {})],
+      input.inputAssumptionVersions ? (input.researchRunId ?? null) : null,
+    ],
+  );
+  return rows[0]?.known_at ?? null;
+}
+
+/**
+ * A figure the engine now says means nothing on these inputs, where an earlier
+ * version returned a number: a return on negative equity, say. The revision is
+ * kept, rejected, and the fact has no current value until one makes sense.
+ */
+async function withdraw(client: PoolClient, input: RecordCalculationInput): Promise<void> {
+  const codes = (input.response.not_meaningful ?? []).map(({ code }) => code);
+  if (codes.length === 0) return;
+  const { periodStart = null, periodEnd = null, asOfDate = null } = input.period ?? {};
+  const { rows } = await client.query<{ version_id: string }>(
+    `update evidence.facts f set current_version_id = null
+       from evidence.fact_definitions fd, evidence.fact_versions fv
+      where fd.id = f.fact_definition_id and fv.id = f.current_version_id
+        and fv.extraction_method = 'calculated'
+        and f.entity_id = $1 and fd.code = any($2::text[])
+        and f.period_start is not distinct from $3::date
+        and f.period_end is not distinct from $4::date
+        and f.as_of_date is not distinct from $5::date
+      returning fv.id as version_id`,
+    [input.subjectEntityId, codes, periodStart, periodEnd, asOfDate],
+  );
+  await client.query(
+    `update evidence.fact_versions
+        set status = 'rejected', effective_to = coalesce(effective_to, now())
+      where id = any($1::uuid[])`,
+    [rows.map((row) => row.version_id)],
+  );
 }
 
 /** Queryable lineage: which revisions fed the run, whatever it produced. */
@@ -182,6 +280,13 @@ async function linkRunInputs(
       `insert into valuation.calculation_run_inputs (calculation_run_id, fact_version_id, role)
        values ($1, $2, $3) on conflict do nothing`,
       [calculationRunId, factVersionId, code],
+    );
+  }
+  for (const [role, factVersionId] of Object.entries(input.supportingFactVersions ?? {})) {
+    await client.query(
+      `insert into valuation.calculation_run_inputs (calculation_run_id, fact_version_id, role)
+       values ($1, $2, $3) on conflict do nothing`,
+      [calculationRunId, factVersionId, role],
     );
   }
   for (const [code, assumptionVersionId] of Object.entries(input.inputAssumptionVersions ?? {})) {

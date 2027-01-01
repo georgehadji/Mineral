@@ -38,7 +38,9 @@ try {
     cacheOnly: args.includes('--cached'),
   });
 
-  if (result.reused) {
+  if (result.status === 'running') {
+    console.log(`run ${result.runId} is being worked on by another process`);
+  } else if (result.reused) {
     console.log(`run ${result.runId} already covers this snapshot: ${result.claimCount} claims, nothing rewritten`);
   } else {
     for (const outcome of result.modules) {

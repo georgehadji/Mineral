@@ -15,6 +15,7 @@ const proposal = (over: Partial<PolicyInput> = {}): PolicyInput => ({
   minValue: 0.09,
   maxValue: 0.13,
   rationale: 'Weighted average cost of capital from the disclosed debt terms.',
+  unit: 'ratio',
   sourceClaimStatus: 'DERIVED',
   ...over,
 });
@@ -210,10 +211,34 @@ describe('assumption policy', () => {
     expect(decisions[1]!.reason).toContain('not below the discount rate');
   });
 
+  it('refuses a terminal growth so close that the terminal value is the whole answer', () => {
+    const judge = (discount: number) =>
+      applyPolicy([
+        proposal({ value: discount, minValue: null, maxValue: null }),
+        proposal({ code: 'terminal_growth', value: 0.05, minValue: null, maxValue: null }),
+      ])[1]!.status;
+    expect(judge(0.0501)).toBe('rejected');
+    expect(judge(0.07)).toBe('approved');
+  });
+
+  it('holds a value to whichever end of its range was stated', () => {
+    expect(verdictFor(proposal({ value: 0.2, minValue: null, maxValue: 0.13 })).status).toBe('rejected');
+    expect(verdictFor(proposal({ value: 0.05, minValue: 0.09, maxValue: null })).status).toBe('rejected');
+    expect(verdictFor(proposal({ value: 0.11, minValue: null, maxValue: 0.13 })).status).toBe('approved');
+  });
+
+  it('refuses a value proposed in another unit', () => {
+    expect(verdictFor(proposal({ unit: '%' }))).toMatchObject({
+      status: 'rejected',
+      reason: expect.stringContaining('proposed in %'),
+    });
+    expect(verdictFor(proposal({ unit: null })).status).toBe('approved');
+  });
+
   it('judges each proposal on its own where no rule spans the set', () => {
     const decisions = applyPolicy([
       proposal({ code: 'growth_rate', value: 0.08, minValue: null, maxValue: null }),
-      proposal({ code: 'projection_years', value: 99, minValue: null, maxValue: null }),
+      proposal({ code: 'projection_years', unit: 'years', value: 99, minValue: null, maxValue: null }),
     ]);
     expect(decisions.map((decision) => decision.status)).toEqual(['approved', 'rejected']);
   });

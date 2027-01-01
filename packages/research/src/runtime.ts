@@ -29,7 +29,12 @@ export interface ContextFact {
   label: string;
   value: string;
   unit: string | null;
+  /** What it covers: both ends for a flow, `asOfDate` alone for a balance. */
+  periodStart: string | null;
   periodEnd: string | null;
+  asOfDate: string | null;
+  /** What sets it apart from another figure of the same name and period. */
+  qualifiers: Record<string, string>;
 }
 
 /** An upstream claim, carried with its status (report F.2). */
@@ -213,6 +218,11 @@ export function citationFault(claim: ModuleOutput['claims'][number]): string | n
   // An honest non-answer is allowed, and is the point of having UNKNOWN.
   if (claim.status === 'UNKNOWN') return null;
   if (claim.evidence.length === 0) return `is ${claim.status} with no evidence`;
+  // An inference may weigh evidence against itself. A claim that says what the
+  // evidence shows has to have some that shows it.
+  if (claim.status === 'DERIVED' && !claim.evidence.some((ref) => ref.role === 'supports')) {
+    return 'is DERIVED with no supporting evidence';
+  }
 
   for (const ref of claim.evidence) {
     const targets = [ref.chunk_id, ref.fact_version_id].filter((t) => t !== null && t !== '');
@@ -279,6 +289,12 @@ export type Ask = (request: {
   task: ModelTask;
   system: string;
   user: string;
+  /**
+   * Throws when an answer that has the right shape still cannot be used. The
+   * gateway runs it before keeping the answer: one stored first and refused
+   * afterwards would be replayed, and refused, forever.
+   */
+  accept?: (output: ModuleOutput) => void;
 }) => Promise<ModuleOutput>;
 
 export interface PromptSpec {
@@ -290,5 +306,7 @@ export interface ModuleImpl {
   code: string;
   /** Present for modules that call the gateway; registered as a prompt version. */
   prompt?: PromptSpec;
+  /** What to look for in the filings, as the starts of words. See selection.ts. */
+  topics?: readonly string[];
   run(context: ResearchContext, ask: Ask): Promise<ModuleOutput>;
 }

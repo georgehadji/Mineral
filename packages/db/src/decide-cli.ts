@@ -1,7 +1,7 @@
 // Node's type stripper does not rewrite specifiers, so relative imports carry
 // their real .ts extension (tsconfig: allowImportingTsExtensions).
 import { createPool } from './client.ts';
-import { resolveCompany } from './identity-repository.ts';
+import { describeUnresolved, resolveCompany } from './identity-repository.ts';
 import { latestRunFor } from './verification-repository.ts';
 import { decide } from './decision-repository.ts';
 
@@ -32,11 +32,7 @@ try {
   if (!runId) {
     const outcome = await resolveCompany(pool, target);
     if (outcome.status !== 'resolved') {
-      throw new Error(
-        outcome.status === 'ambiguous'
-          ? `"${target}" matches ${outcome.candidates.length} companies; name one exactly`
-          : `no company matches "${target}"`,
-      );
+      throw new Error(describeUnresolved(target, outcome));
     }
     runId = await latestRunFor(pool, outcome.company.companyId);
     if (!runId) {

@@ -6,4 +6,4 @@ export {
   isinCheckDigitValid,
   toMic,
 } from './identifiers.ts';
-export { planResolution, STRATEGY_PRECEDENCE, type ResolutionStrategy } from './resolve.ts';
+export { parseQuery, planResolution, type ParsedQuery, type ResolutionStrategy } from './resolve.ts';

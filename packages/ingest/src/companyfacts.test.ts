@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FACT_DEFINITIONS, parseCompanyFacts } from './companyfacts.ts';
+import { companyFactsHistory, FACT_DEFINITIONS, parseCompanyFacts } from './companyfacts.ts';
 
 const entry = (over: Record<string, unknown>) => ({
   accn: '0001801368-25-000004',
@@ -170,5 +170,50 @@ describe('FACT_DEFINITIONS', () => {
     expect(new Set(codes).size).toBe(codes.length);
     expect(FACT_DEFINITIONS.every((d) => d.valueType === 'numeric')).toBe(true);
     expect(codes).toContain('revenue');
+  });
+});
+
+describe('companyFactsHistory', () => {
+  const year = { start: '2023-01-01', end: '2023-12-31' };
+  const steps = (units: Record<string, unknown>) =>
+    companyFactsHistory(facts(units)).map(({ value, filedAt }) => [value, filedAt]);
+
+  it('dates each value by the first filing that carried it', () => {
+    expect(
+      steps({
+        Revenues: {
+          units: {
+            USD: [
+              entry({ ...year, val: 100, filed: '2024-02-20' }),
+              entry({ ...year, val: 100, filed: '2024-08-01' }),
+              entry({ ...year, val: 90, filed: '2025-02-20' }),
+              entry({ ...year, val: 100, filed: '2026-02-20' }),
+            ],
+          },
+        },
+      }),
+    ).toEqual([
+      [100, '2024-02-20'],
+      [90, '2025-02-20'],
+      [100, '2026-02-20'],
+    ]);
+  });
+
+  it('lets a fallback concept stand only until the preferred one is filed', () => {
+    const units = {
+      RevenueFromContractWithCustomerExcludingAssessedTax: {
+        units: { USD: [entry({ ...year, val: 95, filed: '2025-02-20' })] },
+      },
+      Revenues: {
+        units: {
+          USD: [entry({ ...year, val: 100, filed: '2024-02-20' }), entry({ ...year, val: 101, filed: '2026-02-20' })],
+        },
+      },
+    };
+    expect(steps(units)).toEqual([
+      [100, '2024-02-20'],
+      [95, '2025-02-20'],
+    ]);
+    expect(parseCompanyFacts(facts(units)).map(({ value }) => value)).toEqual([95]);
   });
 });

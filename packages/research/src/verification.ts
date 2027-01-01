@@ -1,4 +1,5 @@
 import type { UUID } from '@mineral/domain';
+import { factQuantities, fold, quotedQuantities, statedQuantities, supports, type Quantity } from './quantity.ts';
 
 /**
  * Deterministic verification (report J.7). Every rule here is a function of
@@ -34,6 +35,9 @@ export interface VerifiableEvidence {
   sourceTier: number | null;
   /** Value of the cited fact version, as stored. */
   factValue: string | null;
+  /** The unit and currency stored with it, where they are known. */
+  factUnit?: string | null;
+  factCurrency?: string | null;
   /**
    * When the cited evidence is about: the end of a cited fact's period, or the
    * publication date of the cited document. A quote rarely repeats the year of
@@ -60,162 +64,41 @@ export interface CheckResult {
   evidence: Record<string, unknown>;
 }
 
-/** Claim types whose numbers carry money. These may not rest on weak sources. */
-const FINANCIAL_CLAIM_TYPES = new Set(['metric', 'financial', 'financial_fact', 'valuation']);
+/**
+ * A claim type is free text, and a module that writes `Metric` or
+ * `financial_metric` means what `metric` means. Any of these words makes a
+ * claim financial, and a financial claim may not rest on weak sources.
+ */
+const FINANCIAL_WORDS = new Set(
+  ('metric financial valuation revenue income earnings profit profitability margin cash debt ' +
+    'liquidity leverage ebitda capex cost').split(' '),
+);
+const NARRATIVE_WORDS = new Set(
+  ('business fact risk catalyst market industry strategy competitive supply commodity ' +
+    'management geographic regulatory project driver').split(' '),
+);
+
+/** An unfamiliar type is judged by whether its statement is about money. */
+function isFinancial(claim: VerifiableClaim): boolean {
+  const words = claim.claimType.toLowerCase().split(/[^a-z]+/);
+  const names = (known: ReadonlySet<string>) =>
+    words.some((word) => known.has(word) || known.has(word.replace(/s$/, '')));
+  if (names(FINANCIAL_WORDS)) return true;
+  if (names(NARRATIVE_WORDS)) return false;
+  return statedQuantities(claim.statement).some((quantity) => quantity.kind === 'money');
+}
 
 /** Tier 4 and 5 are commentary and aggregators (docs/domain). */
 const WEAK_TIER = 4;
-
-/**
- * Typography, folded to its plain form.
- *
- * A filing is typeset: it writes curly quotes, en dashes and non-breaking
- * spaces. A model copying a sentence out of one faithfully returns the plain
- * glyphs, because that is what its tokeniser produced. Comparing character for
- * character then calls a correct quote a fabrication, which is the worst
- * direction for this check to fail in: it teaches whoever reads the error that
- * the gate cries wolf.
- *
- * This is not a licence to paraphrase. Every letter, digit, word and word
- * boundary still has to match. What is folded is only the glyph a typesetter
- * chose for a quote, a dash or a space.
- */
-const TYPOGRAPHY: readonly (readonly [RegExp, string])[] = [
-  [/[‘’‚‛′]/g, "'"],
-  [/[“”„‟″]/g, '"'],
-  [/[‐-―−]/g, '-'],
-  [/…/g, '...'],
-  [/[     ]/g, ' '],
-  // Zero-width joiners and byte-order marks survive HTML extraction and are
-  // invisible in an error message, which makes them the worst possible reason
-  // for a citation to be rejected.
-  [/[​‌‍﻿]/g, ''],
-];
-
-const fold = (text: string): string =>
-  TYPOGRAPHY.reduce((out, [pattern, plain]) => out.replace(pattern, plain), text);
 
 /** Filings wrap lines; a quote copied across a wrap is still the same quote. */
 const squeeze = (text: string): string => fold(text).replace(/\s+/g, ' ').trim();
 
 export function quoteIsContained(quote: string, chunkText: string): boolean {
-  return chunkText.includes(quote) || squeeze(chunkText).includes(squeeze(quote));
+  const wanted = squeeze(quote);
+  // Spaces and invisible characters are in every text and quote nothing.
+  return /[\p{L}\p{N}]/u.test(wanted) && squeeze(chunkText).includes(wanted);
 }
-
-/**
- * Numbers as written, normalised for comparison: thousands separators dropped,
- * trailing zeros after a decimal point dropped, so 45,455 and 45455 are the
- * same number and 1.50 matches 1.5.
- */
-export function numbersIn(text: string): string[] {
-  const found = text.match(/\d[\d,]*(?:\.\d+)?/g) ?? [];
-  return found.map(normaliseNumber).filter((n) => n !== '');
-}
-
-function normaliseNumber(raw: string): string {
-  const plain = raw.replace(/,/g, '');
-  if (!plain.includes('.')) return plain.replace(/^0+(?=\d)/, '');
-  return plain.replace(/0+$/, '').replace(/\.$/, '').replace(/^0+(?=\d)/, '');
-}
-
-/**
- * A four-digit number in this range is almost always a year, and a year is
- * routinely stated in a sentence without appearing in the quoted span.
- */
-// ponytail: year heuristic by range; if a real metric ever lands between 1900
-// and 2100 it is skipped rather than checked, so tighten only if that bites.
-function looksLikeAYear(value: string): boolean {
-  if (!/^\d{4}$/.test(value)) return false;
-  const year = Number(value);
-  return year >= 1900 && year <= 2100;
-}
-
-const MONTH =
-  '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|' +
-  'sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?';
-
-/**
- * Digits that name something rather than count it: the day in "June 30", an
- * ISO date, the 3 in "Q3", the 10 in "10-K". A statement dates itself and names
- * its source this way all the time and the quote it cites almost never repeats
- * either, so counting them as metrics failed the Ramaco run on "the six months
- * to June 30" and "the 10-K states".
- */
-// ponytail: a number glued to a month ("in May 5 million tons") is read as a
-// day and skipped rather than checked; tighten if that ever hides a figure.
-const NOT_QUANTITIES: readonly RegExp[] = [
-  new RegExp(`\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b`, 'gi'),
-  new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}\\b`, 'gi'),
-  /\b\d{4}-\d{2}-\d{2}\b/g,
-  /\b[QH][1-4]\b/g,
-  /\b(?:10-[KQ]|8-K|6-K|20-F|40-F|[SF]-[134])\b/gi,
-];
-
-const withoutLabels = (text: string): string =>
-  NOT_QUANTITIES.reduce((out, pattern) => out.replace(pattern, ' '), text);
-
-/**
- * The quantities a statement asserts: its numbers, less years and the digits
- * that name a date or a form. What the number check demands evidence for, and
- * what the contradiction check compares.
- */
-function statementFigures(statement: string): string[] {
-  return numbersIn(withoutLabels(statement)).filter((number) => !looksLikeAYear(number));
-}
-
-const SCALES: Readonly<Record<string, number>> = {
-  thousand: 1e3,
-  k: 1e3,
-  million: 1e6,
-  mn: 1e6,
-  m: 1e6,
-  billion: 1e9,
-  bn: 1e9,
-};
-
-/**
- * Numbers written with a scale -- "$55.96 million", "22.4m" -- as the value
- * they denote and how far off a true value may be and still be written that
- * way. A fact is stored at full scale, so "55.96 million" has to be compared
- * as 55,960,000 give or take half a unit in its last digit, not as the string
- * "55.96". Bare "b" is left out: it is a unit as often as it is a billion.
- */
-function scaledNumbersIn(text: string): { normalised: string; value: number; tolerance: number }[] {
-  // A range written once with its scale -- "$648.6-$657.0 million" -- scales
-  // both ends; the lower one has no word of its own after it.
-  const found = text.matchAll(
-    /(\d[\d,]*(?:\.\d+)?)(?:\s*(?:[-–—]|to)\s*\$?(\d[\d,]*(?:\.\d+)?))?\s*(thousand|million|billion|mn|bn|m|k)\b/gi,
-  );
-  return [...found].flatMap((match) => {
-    const scale = SCALES[match[3]!.toLowerCase()]!;
-    return [match[1], match[2]]
-      .filter((raw): raw is string => raw !== undefined)
-      .map((raw) => ({
-        normalised: normaliseNumber(raw),
-        value: Number(raw.replace(/,/g, '')) * scale,
-        tolerance: (0.5 * scale) / 10 ** (raw.split('.')[1]?.length ?? 0),
-      }));
-  });
-}
-
-const UNIT_WORDS = (
-  'zero one two three four five six seven eight nine ten eleven twelve thirteen ' +
-  'fourteen fifteen sixteen seventeen eighteen nineteen twenty'
-).split(' ');
-const TENS_WORDS = ['thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
-const NUMBER_WORDS: Readonly<Record<string, string>> = {
-  ...Object.fromEntries(UNIT_WORDS.map((word, n) => [word, String(n)])),
-  ...Object.fromEntries(TENS_WORDS.map((word, i) => [word, String(30 + 10 * i)])),
-};
-
-/**
- * A filing spells small numbers out -- "approximately four million clean
- * tons" -- and a statement copying the fact writes the digit. Read on the
- * evidence side only, so it can let a spelled-out number through and never
- * invent one in a statement.
- */
-const withDigits = (text: string): string =>
-  text.replace(/\b[a-z]+\b/gi, (word) => NUMBER_WORDS[word.toLowerCase()] ?? word);
 
 function pass(type: CheckType, claimId: UUID, message: string): CheckResult {
   return { type, status: 'passed', severity: 'info', claimId, message, evidence: {} };
@@ -225,47 +108,58 @@ function pass(type: CheckType, claimId: UUID, message: string): CheckResult {
  * Every number in a statement has to come from somewhere the claim cites. A
  * number the evidence does not contain was produced by the model, and a
  * produced number is the failure this whole system exists to prevent.
+ *
+ * Two verdicts, because there are two questions. Is the figure in the evidence
+ * at all is an error when the answer is no. Does the evidence show the unit it
+ * was stated in is a warning: a quote clipped out of a table rarely does.
  */
-function checkNumbers(claim: VerifiableClaim): CheckResult {
-  const cited = new Set<string>();
-  // The same evidence as values, for the scaled comparison. Magnitudes only: a
-  // loss is stored negative and stated as "a loss of $55.96 million".
-  const values: number[] = [];
-  for (const ref of claim.evidence) {
-    const quote = withDigits(ref.quote ?? '');
-    for (const number of numbersIn(quote)) {
-      cited.add(number);
-      values.push(Number(number));
-    }
-    for (const scaled of scaledNumbersIn(quote)) values.push(scaled.value);
-    for (const number of numbersIn(ref.factValue ?? '')) {
-      cited.add(number);
-      values.push(Number(number));
-    }
+function checkNumbers(claim: VerifiableClaim): CheckResult[] {
+  const { claimId } = claim;
+  const cited: Quantity[] = claim.evidence.flatMap((ref) => [
+    ...quotedQuantities(ref.quote ?? ''),
+    ...(ref.factValue === null
+      ? []
+      : factQuantities(ref.factValue, ref.factUnit ?? null, ref.factCurrency ?? null)),
+  ]);
+
+  const missing: string[] = [];
+  const unshown: string[] = [];
+  const stated = statedQuantities(claim.statement);
+  for (const quantity of stated) {
+    const best = cited.map((evidence) => supports(quantity, evidence));
+    if (best.includes('supported')) continue;
+    (best.includes('unit_unshown') ? unshown : missing).push(quantity.raw.replace(/,/g, ''));
   }
 
-  const statement = withoutLabels(claim.statement);
-  const scaledHits = new Set(
-    scaledNumbersIn(statement)
-      .filter((scaled) => values.some((value) => Math.abs(value - scaled.value) <= scaled.tolerance))
-      .map((scaled) => scaled.normalised),
-  );
-
-  const missing = statementFigures(claim.statement)
-    .filter((number) => !scaledHits.has(number))
-    .filter((number) => !cited.has(number) && ![...cited].some((c) => c.startsWith(number)));
+  const units: CheckResult =
+    unshown.length > 0
+      ? {
+          type: 'unit_consistency',
+          status: 'failed',
+          severity: 'warning',
+          claimId,
+          message: `the cited evidence has ${unshown.join(', ')} without the unit or scale the statement gives`,
+          evidence: { unshown },
+        }
+      : stated.length === missing.length
+        ? { type: 'unit_consistency', status: 'skipped', severity: 'info', claimId,
+            message: 'no figure to compare units for', evidence: {} }
+        : pass('unit_consistency', claimId, 'the units stated do not conflict with the evidence');
 
   if (missing.length === 0) {
-    return pass('number_vs_fact', claim.claimId, 'every number in the statement is in the evidence');
+    return [pass('number_vs_fact', claimId, 'every number in the statement is in the evidence'), units];
   }
-  return {
-    type: 'number_vs_fact',
-    status: 'failed',
-    severity: 'error',
-    claimId: claim.claimId,
-    message: `statement contains ${missing.join(', ')}, which the cited evidence does not`,
-    evidence: { missing },
-  };
+  return [
+    {
+      type: 'number_vs_fact',
+      status: 'failed',
+      severity: 'error',
+      claimId,
+      message: `statement contains ${missing.join(', ')}, which the cited evidence does not`,
+      evidence: { missing },
+    },
+    units,
+  ];
 }
 
 /** Four digits in a range no metric of this domain occupies. */
@@ -333,7 +227,7 @@ function checkTier(claim: VerifiableClaim): CheckResult {
   }
   // A financial number resting only on commentary is wrong even when the quote
   // is real: the source is not one that can be held to it (report G).
-  const financial = FINANCIAL_CLAIM_TYPES.has(claim.claimType);
+  const financial = isFinancial(claim);
   return {
     type: 'source_tier',
     status: 'failed',
@@ -418,8 +312,9 @@ function checkContradictions(claims: VerifiableClaim[]): CheckResult[] {
     // ponytail: one shared figure vouches for the rest, so "34% of $536.6m"
     // against "34% of $540m" passes as a warning; compare the figures pairwise
     // by meaning if that ever lets a real conflict through.
-    const figureSets = group.map((claim) => new Set(statementFigures(claim.statement)));
-    const anchored = [...figureSets[0]!].some((figure) => figureSets.every((set) => set.has(figure)));
+    const [first, ...rest] = group.map((claim) => statedQuantities(claim.statement));
+    const agree = (a: Quantity, b: Quantity) => supports(a, b) !== 'no' || supports(b, a) !== 'no';
+    const anchored = first!.some((figure) => rest.every((set) => set.some((other) => agree(figure, other))));
     for (const claim of group) {
       results.push({
         type: 'contradiction',
@@ -447,7 +342,7 @@ export function verifyClaims(claims: VerifiableClaim[]): VerificationVerdict {
   const checks: CheckResult[] = [];
   for (const claim of claims) {
     checks.push(...checkQuotes(claim));
-    checks.push(checkNumbers(claim));
+    checks.push(...checkNumbers(claim));
     checks.push(checkDates(claim));
     checks.push(checkTier(claim));
   }

@@ -1,5 +1,6 @@
 export { createPool, inTransaction, type Pool } from './client.ts';
 export {
+  describeUnresolved,
   resolveCompany,
   type ResolvedCompany,
   type ResolutionOutcome,
@@ -31,10 +32,28 @@ export {
   type CallModelResult,
 } from './model-repository.ts';
 export {
+  allowSignInAttempt,
+  clearSignInAttempts,
+  linkAccount,
+  localOperator,
+  unlinkAccount,
+  userForAccount,
+} from './account-repository.ts';
+export {
+  dailySpendCap,
+  reserveSpend,
+  settleSpend,
+  spentToday,
+  SpendCapError,
+  DEFAULT_DAILY_SPEND_USD,
+  type ReserveOptions,
+} from './spend-repository.ts';
+export {
   ensureModuleDefinitions,
   freezeSnapshot,
   runResearch,
   ResearchRunError,
+  RunRefusedError,
   type FrozenSnapshot,
   type ModuleOutcome,
   type RejectedClaim,
@@ -43,9 +62,18 @@ export {
   type Step,
 } from './research-repository.ts';
 export {
+  retryPipeline,
+  runPipeline,
+  runStages,
+  type PipelineInput,
+  type PipelineResult,
+  type StageOutcome,
+} from './pipeline.ts';
+export { LeaseLostError, type FailureReason } from './lease.ts';
+export { CalcError, httpCalc, type CalcFn } from './calc-client.ts';
+export {
   decide,
   DecisionError,
-  type CalcFn,
   type DecideInput,
   type DecideResult,
 } from './decision-repository.ts';

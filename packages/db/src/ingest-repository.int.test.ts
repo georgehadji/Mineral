@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { createPool, type Pool } from './client.ts';
+import { visibleAsOf } from './visible.ts';
 import { resolveCompany } from './identity-repository.ts';
 import { ingestDocument, ingestXbrlFacts } from './ingest-repository.ts';
 import type { XbrlFactCandidate } from '@mineral/ingest';
@@ -135,6 +136,40 @@ describe.skipIf(!url)('EDGAR ingestion', () => {
     expect(rerendered.chunkCount).toBe(standing.chunkCount);
   });
 
+  it('follows a document back to an earlier state', async () => {
+    // It stands on "separate and refine" now; its first text was "and separate".
+    const back = await storeFiling('Item 1. Business\n\nWe mine and separate rare earths.');
+    expect(back).toMatchObject({ created: true, versionNo: 3 });
+  });
+
+  it('marks a better reading of the same filing as that, and not as news', async () => {
+    const reread = () =>
+      ingestDocument(pool, {
+        externalId: accession,
+        canonicalUrl: `https://www.sec.gov/Archives/edgar/data/1801368/${run}/test.htm`,
+        documentType: '10-K',
+        title: `ingest test ${run}`,
+        content: 'Item 1. Business\n\nWe mine and separate rare earths.',
+        mimeType: 'text/html',
+        text: 'Item 1. Business. We mine and separate rare earths.',
+        extractorVersion: 'test-2',
+        subjectEntityId: companyId,
+      });
+    const first = await reread();
+    expect(first).toMatchObject({ created: true, versionNo: 4 });
+    expect((await reread()).created).toBe(false);
+    const { rows } = await pool.query(
+      `select change_kind from evidence.document_versions where document_id = $1 order by version_no`,
+      [first.documentId],
+    );
+    expect(rows.map((row) => row.change_kind)).toEqual([
+      'new_content',
+      'new_content',
+      'new_content',
+      're_extracted',
+    ]);
+  });
+
   it('promotes XBRL numbers as VERIFIED and cites the filing they came from', async () => {
     const filing = await storeFiling('Item 1. Business\n\nWe mine, separate and refine rare earths.');
     const companyFacts = await ingestDocument(pool, {
@@ -212,6 +247,62 @@ describe.skipIf(!url)('EDGAR ingestion', () => {
     );
     expect(rows[0]?.status).toBe('superseded');
     expect(rows[0]?.effective_to).not.toBeNull();
+  });
+
+  it('shows a backdated reader the value as it stood, and never what came later', async () => {
+    const fallback = (await currentVersionRow()).source_document_version_id;
+    const history = [
+      candidate({ value: 2_600_000_000, filedAt: '2100-02-20' }),
+      candidate({ value: 2_580_000_000, filedAt: '2100-04-01' }),
+      candidate({ value: 2_550_000_000, filedAt: '2100-05-08' }),
+    ];
+    const ingest = (candidates: XbrlFactCandidate[]) =>
+      ingestXbrlFacts(pool, { companyEntityId: companyId, candidates, fallbackDocumentVersionId: fallback });
+
+    // Two of the three are on record; the one between them was never ingested.
+    expect(await ingest(history)).toMatchObject({ promoted: 0, unchanged: 2, historical: 1 });
+    expect(await ingest(history)).toMatchObject({ promoted: 0, unchanged: 3, historical: 0 });
+    expect((await currentVersionRow()).value).toBe('2550000000.000000000000');
+
+    const seen = async (asOf: string) => {
+      const { facts } = await visibleAsOf(pool, companyId, asOf);
+      const { rows } = await pool.query<{ id: string }>(
+        `select fv.id from evidence.fact_versions fv join evidence.facts f on f.id = fv.fact_id
+          where f.entity_id = $1 and f.as_of_date = $2`,
+        [companyId, AS_OF],
+      );
+      const revisions = new Set(rows.map((row) => row.id));
+      return facts.filter((fact) => revisions.has(fact.factVersionId)).map((fact) => Number(fact.value));
+    };
+    expect(await seen('2100-02-19')).toEqual([]);
+    expect(await seen('2100-02-20')).toEqual([2_600_000_000]);
+    expect(await seen('2100-04-30')).toEqual([2_580_000_000]);
+    expect(await seen('2100-12-31')).toEqual([2_550_000_000]);
+
+    // A restatement filed later changes nothing about what was known before.
+    await ingest([...history, candidate({ value: 2_500_000_000, filedAt: '2101-02-20' })]);
+    expect(await seen('2100-04-30')).toEqual([2_580_000_000]);
+    expect(await seen('2101-02-20')).toEqual([2_500_000_000]);
+  });
+
+  it('keeps the filing day whatever time zone the database is in', async () => {
+    const client = await pool.connect();
+    try {
+      await client.query(`set time zone 'Europe/Athens'`);
+      const { rows } = await client.query<{ day: string }>(
+        `select ((published_at at time zone 'UTC')::date)::text as day
+           from evidence.documents where external_id = $1`,
+        [accession],
+      );
+      expect(rows[0]?.day).toBe('2100-02-20');
+    } finally {
+      await client.query('reset time zone');
+      client.release();
+    }
+    const { chunks } = await visibleAsOf(pool, companyId, '2100-02-20');
+    expect(chunks.find((chunk) => chunk.documentTitle === `ingest test ${run}`)?.publishedAt).toBe('2100-02-20');
+    const before = await visibleAsOf(pool, companyId, '2100-02-19');
+    expect(before.chunks.some((chunk) => chunk.documentTitle === `ingest test ${run}`)).toBe(false);
   });
 
   async function currentVersionRow() {

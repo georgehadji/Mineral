@@ -276,6 +276,19 @@ describe.skipIf(!url)('calculated facts', () => {
     await expect(record({ outputs })).rejects.toThrow(/ebitda/);
   });
 
+  it('withdraws a stored figure the engine now says means nothing', async () => {
+    const previous = await currentVersionOf('gross_margin');
+    await record({
+      outputs: response().outputs.filter((o) => o.code !== 'gross_margin'),
+      not_meaningful: [{ code: 'gross_margin', reason: 'revenue is zero' }],
+    });
+    await expect(currentVersionOf('gross_margin')).rejects.toThrow(/no current version/);
+    const { rows } = await pool.query(`select status from evidence.fact_versions where id = $1`, [previous.id]);
+    expect(rows[0]?.status).toBe('rejected');
+    // The figures that still mean something are untouched.
+    expect((await currentVersionOf('net_debt')).value).toBe('-220000000.000000000000');
+  });
+
   async function currentVersionOf(code: string) {
     const { rows } = await pool.query(
       `select fv.id, fv.numeric_value::text as value, fv.supersedes_version_id

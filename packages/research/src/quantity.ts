@@ -293,11 +293,22 @@ export function statedQuantities(statement: string): Quantity[] {
  */
 const TABLE_SCALE = /\bin\s+(thousands|millions|billions)\b|\$\s?(?:('000)s?|(million|m))\b|(?<![\w$])(?:'(?=000)|(?=000'))(000)'?s?\b|(?:单位\s*:\s*|\(\s*)(?:人民币)?(千|万|百万|亿)元/gi;
 
+/**
+ * "增加 6.57 个百分", the row's other cells, then "点": a narrow column of a
+ * report breaks the unit over two lines. Only percentage points start "个百", so
+ * that much says it. "个" alone counts anything, so there the rest must follow.
+ */
+const BROKEN_POINTS = /(?<=\d\s*)个(?:百分?(?=\s|$)|(?=\s[^个]{1,80}?\s百分点(?:\s|$)))/g;
+
 /** Everything a quote could be cited for, spelled-out numbers included. */
 export function quotedQuantities(quote: string): Quantity[] {
   // A figure that ends a line is not counted in the word that opens the next:
   // "70,383", then "Shares on issue".
-  const text = withDigits(plainly(quote).replace(/(?<=\d)[ \t]*\n(?=[A-Z])/g, ' ; '));
+  const text = withDigits(
+    plainly(quote)
+      .replace(BROKEN_POINTS, '个百分点')
+      .replace(/(?<=\d)[ \t]*\n(?=[A-Z])/g, ' ; '),
+  );
   const headers = [...text.matchAll(TABLE_SCALE)];
   // What follows a header, up to the next one, is a cell of its table, or may
   // be: a per-share row is not in thousands. So each figure is offered both ways.

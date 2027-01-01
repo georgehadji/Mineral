@@ -148,6 +148,11 @@ describe('figures as a filing sets them out', () => {
     ['It holds 23.06% of the market.', '市场占有率为 23. 06%', true],
     ['It sold RMB 48.33 億 of magnets.', '主营业务收入 4,832,872,247.45 元', true],
     ['They cost RMB 100 million and RMB 200 million.', '分别为1亿元，2亿元', true],
+    ['The margin rose 6.57 percentage points.', '增加 6.57 个百分\n稀土产品 11.12 32.94 23.80\n点', true],
+    ['The margin fell 12.09 percentage points.', '减少 12.09 个百\n813,947,245.71 2.80 17.71 34.43\n他 分点', true],
+    ['The margin rose 2.19 percentage points.', '增加 2.19 个\n工业 33,087,212,435.11 13.84 36.35\n百分点', true],
+    ['The margin fell 6.57 percentage points.', '增加 6.57 个百分\n稀土产品 11.12 32.94 23.80\n点', false],
+    ['The margin rose 36 percentage points.', '期为 36 个\n月', false],
   ])('checks "%s" against a Chinese report', (statement, quote, held) => {
     expect(holds(statement, quote)).toBe(held);
   });

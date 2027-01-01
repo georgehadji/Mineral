@@ -13,6 +13,7 @@ import {
   type ModuleOutput,
   type ResearchContext,
 } from './runtime.ts';
+import { CHINESE_RULES, hanIn } from './chinese.ts';
 import { selectChunks } from './selection.ts';
 import { quoteIsContained } from './verification.ts';
 
@@ -197,7 +198,10 @@ async function askFor(
   user: string,
 ): Promise<ModuleOutput> {
   const usable = (raw: ModuleOutput) => validateOutput(code, resolveHandles(context, raw));
-  const output = await ask({ task, system, user, accept: usable });
+  // A name or two in characters does not make a passage Chinese.
+  const chinese = context.chunks.some((chunk) => hanIn(chunk.text) > 100);
+  const rules = chinese ? `${system}\n\n${CHINESE_RULES}` : system;
+  const output = await ask({ task, system: rules, user, accept: usable });
   // Handles become real ids before anything is validated, so every check
   // downstream -- here, and the snapshot check in packages/db -- sees the same
   // ids the rest of the system uses.

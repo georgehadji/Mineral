@@ -49,6 +49,7 @@ const TYPOGRAPHY: readonly (readonly [RegExp, string])[] = [
   [/[\u2010-\u2015\u2212]/g, '-'],
   [/\u2026/g, '...'],
   [/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, ' '],
+  [/\u3002/g, '.'],
   // Zero-width joiners, soft hyphens and byte-order marks survive HTML
   // extraction and are invisible in an error message, which makes them the
   // worst possible reason for a citation to be rejected.
@@ -56,7 +57,9 @@ const TYPOGRAPHY: readonly (readonly [RegExp, string])[] = [
 ];
 
 export const fold = (text: string): string =>
-  TYPOGRAPHY.reduce((out, [pattern, plain]) => out.replace(pattern, plain), text);
+  TYPOGRAPHY.reduce((out, [pattern, plain]) => out.replace(pattern, plain), text)
+    // The full-width letters, digits and marks of Chinese typesetting.
+    .replace(/[\uff01-\uff5e]/g, (wide) => String.fromCharCode(wide.charCodeAt(0) - 0xfee0));
 
 const MONTH =
   '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|' +
@@ -99,7 +102,19 @@ const NUMBER_WORDS: Readonly<Record<string, string>> = {
  * invent one in a statement.
  */
 const withDigits = (text: string): string =>
-  text.replace(/\b[a-z]+\b/gi, (word) => NUMBER_WORDS[word.toLowerCase()] ?? word);
+  text
+    .replace(/\b[a-z]+\b/gi, (word) => NUMBER_WORDS[word.toLowerCase()] ?? word)
+    // "前五名客户", "三家子公司": spelled out before the word that counts them.
+    .replace(/([一二两三四五六七八九]?)(十?)([一二三四五六七八九]?)(?=[大家名个座条项人位倍年])/g, (word, tens, ten, ones) => {
+      if (word === '') return word;
+      const digit = (character: string) => (character === '两' ? 2 : '一二三四五六七八九'.indexOf(character) + 1);
+      if (ten) return String((tens ? digit(tens) : 1) * 10 + digit(ones));
+      // Two digits with no ten between them are no number written this way.
+      return tens && ones ? word : String(digit(tens || ones));
+    });
+
+/** A full-width comma parts two figures, and a plain one sits inside them. */
+const plainly = (text: string): string => fold(text.replace(/\uff0c/g, ', '));
 
 // --- the grammar ------------------------------------------------------------
 
@@ -112,6 +127,12 @@ const SCALES: Readonly<Record<string, number>> = {
   billion: 1e9,
   bn: 1e9,
   trillion: 1e12,
+  千: 1e3,
+  万: 1e4,
+  百万: 1e6,
+  千万: 1e7,
+  亿: 1e8,
+  万亿: 1e12,
 };
 
 const CURRENCIES: Readonly<Record<string, string>> = {
@@ -122,56 +143,59 @@ const CURRENCIES: Readonly<Record<string, string>> = {
   '\u00a3': 'GBP', gbp: 'GBP',
   '\u00a5': 'CNY', rmb: 'CNY', cny: 'CNY', yuan: 'CNY',
   jpy: 'JPY', yen: 'JPY',
+  hk$: 'HKD', hkd: 'HKD', 港元: 'HKD', 港币: 'HKD',
+  美元: 'USD', 澳元: 'AUD', 欧元: 'EUR', 日元: 'JPY', 人民币: 'CNY', 元: 'CNY',
   $: '$', dollars: '$',
 };
-const DOLLARS = new Set(['USD', 'CAD', 'AUD']);
+const DOLLARS = new Set(['USD', 'CAD', 'AUD', 'HKD']);
 
 /** Kilograms in one of each. "ton" alone does not say which ton it is. */
 const MASS_KG: Readonly<Record<string, number>> = { t: 1000, kg: 1, lb: 0.45359237, st: 907.18474 };
 
 const UNITS: readonly (readonly [RegExp, QuantityKind, string | null])[] = [
-  [/^(?:%|percent(?:age points?)?|per cent|pp)$/, 'percent', null],
+  [/^(?:%|percent(?:age points?)?|per cent|pp|个百分点)$/, 'percent', null],
   [/^(?:bps?|basis points?)$/, 'percent', 'bp'],
-  [/^(?:x|times)$/, 'multiple', null],
-  [/(?:metric tons?|metric tonnes?|tonnes?|mt|^t)$/, 'mass', 't'],
+  [/^(?:x|times|倍)$/, 'multiple', null],
+  [/(?:metric tons?|metric tonnes?|tonnes?|mt|^t|吨)$/, 'mass', 't'],
   [/short tons?$/, 'mass', 'st'],
   [/tons?$/, 'mass', 'ton'],
-  [/(?:kg|kilograms?)$/, 'mass', 'kg'],
+  [/(?:kg|kilograms?|公斤|千克)$/, 'mass', 'kg'],
   [/(?:lbs?|pounds?)$/, 'mass', 'lb'],
 ];
 
 const NUMBER = '\\d[\\d,]*(?:\\.\\d+)?';
-const CURRENCY = 'US\\$|CA\\$|AU\\$|C\\$|A\\$|\\$|\u20ac|\u00a3|\u00a5|USD|CAD|AUD|EUR|GBP|RMB|CNY|JPY';
+const CURRENCY = 'US\\$|HK\\$|CA\\$|AU\\$|C\\$|A\\$|\\$|\u20ac|\u00a3|\u00a5|USD|CAD|AUD|EUR|GBP|RMB|CNY|JPY|HKD|人民币';
 const MASS = '(?:(?:clean|dry|wet|gross|net|long)\\s+)*(?:metric\\s+tons?|metric\\s+tonnes?|short\\s+tons?|tonnes?|tons?|mt|t|kg|kilograms?|lbs?|pounds?)\\b';
 // Nouns that can only be counted. Anything else after a number is unknown.
 const COUNTED =
   '(?:(?:full-time|active|new|major|largest|key|other)\\s+)*(?:people|persons?|employees|workers|customers|suppliers|shareholders|shares|mines|facilities|plants|sites|projects|countries|wells|drill\\s+holes)\\b';
 const UNIT =
   `%|percent(?:age\\s+points?)?\\b|per\\s+cent\\b|pp\\b|bps?\\b|basis\\s+points?\\b|times\\b|` +
-  `(?:U\\.S\\.\\s+dollars|dollars|euros|yuan|yen|USD|CAD|AUD|EUR|GBP|RMB|CNY|JPY)\\b|${MASS}|${COUNTED}`;
+  `(?:U\\.S\\.\\s+dollars|dollars|euros|yuan|yen|USD|CAD|AUD|EUR|GBP|RMB|CNY|JPY|HKD)\\b|${MASS}|${COUNTED}|` +
+  '个百分点|倍|美元|港元|港币|澳元|欧元|日元|元|公吨|吨|公斤|千克|[大家名个座条项人位股户]';
 
 const QUANTITY = new RegExp(
   `(?<sign>(?<![\\w.)%])-\\s?)?(?<open>\\()?` +
     `(?<currency>(?<![A-Za-z])(?:${CURRENCY}))?\\s?(?<inner>[-(])?` +
     `(?<![A-Za-z\\d.,])(?<low>${NUMBER})` +
     // "$648.6-$657.0 million": the lower end has no scale or unit of its own.
-    `(?:\\s*(?:-|to|and)\\s*(?:${CURRENCY})?\\s?(?<high>${NUMBER}))?` +
-    `(?:\\s*(?<scale>thousand|million|billion|trillion|mn|bn|m|k)\\b)?` +
+    `(?:\\s*(?:-|~|to|and|至)\\s*(?:${CURRENCY})?\\s?(?<high>${NUMBER}))?` +
+    `(?:\\s*(?<scale>(?:thousand|million|billion|trillion|mn|bn|m|k)\\b|万亿|千万|百万|亿|万|千(?!克)))?` +
     `(?:(?<x>x)\\b|\\s*-?(?<unit>${UNIT}))?(?<close>\\))?`,
   'gi',
 );
 
-const LOSS = /\b(?:loss(?:es)?|deficit|outflows?|negative)\b/gi;
-const PROFIT = /\b(?:profits?|net income|operating income|surplus|inflows?|gains?)\b/gi;
-const FALL = /\b(?:fell|falls?|fallen|decreas\w+|declin\w+|dropp?(?:ed|s)?|down|lower|reduc\w+|shrank|contract(?:ed|ion))\b/gi;
-const RISE = /\b(?:rose|rises?|risen|increas\w+|grew|grow(?:s|n|th)|gain(?:ed|s)?|up|higher|climb\w+|expand\w+|expansion)\b/gi;
+const LOSS = /\b(?:loss(?:es)?|deficit|outflows?|negative)\b|亏损|流出/gi;
+const PROFIT = /\b(?:profits?|net income|operating income|surplus|inflows?|gains?)\b|利润|盈利|流入/gi;
+const FALL = /\b(?:fell|falls?|fallen|decreas\w+|declin\w+|dropp?(?:ed|s)?|down|lower|reduc\w+|shrank|contract(?:ed|ion))\b|下降|减少|下跌|下滑|降低/gi;
+const RISE = /\b(?:rose|rises?|risen|increas\w+|grew|grow(?:s|n|th)|gain(?:ed|s)?|up|higher|climb\w+|expand\w+|expansion)\b|增长|增加|上升|上涨|提高/gi;
 
 const lastMatch = (text: string, pattern: RegExp): number =>
   [...text.matchAll(pattern)].at(-1)?.index ?? -1;
 
 /** "(Loss)/profit before tax": the row can go either way, and its brackets say which. */
 const EITHER_WAY =
-  /\(?\b(?:loss(?:es)?|deficit|outflows?)\)?\s*\/\s*\(?(?:profits?|income|surplus|inflows?|gains?)\b\)?|\(?\b(?:profits?|income|surplus|inflows?|gains?)\)?\s*\/\s*\(?(?:loss(?:es)?|deficit|outflows?)\b\)?/gi;
+  /\(?\b(?:loss(?:es)?|deficit|outflows?)\)?\s*\/\s*\(?(?:profits?|income|surplus|inflows?|gains?)\b\)?|\(?\b(?:profits?|income|surplus|inflows?|gains?)\)?\s*\/\s*\(?(?:loss(?:es)?|deficit|outflows?)\b\)?|\(\s*(?:净?亏损|损失|减少)[^)]{0,6}以[^)]{0,6}填列\s*\)/gi;
 
 /** "$1,583 thousand loss": the amount's own word, which outranks any before it. */
 const OWN_WORD = /^\s+(?:(?:net|gross|operating)\s+)?(?:(loss|deficit|outflow)|(profit|surplus|inflow|gain))\b/i;
@@ -254,25 +278,25 @@ function read(text: string): Quantity[] {
 
 /** What a statement asserts, less its years and the digits that name things. */
 export function statedQuantities(statement: string): Quantity[] {
-  const plain = NOT_QUANTITIES.reduce((out, pattern) => out.replace(pattern, ' '), fold(statement));
+  const plain = NOT_QUANTITIES.reduce((out, pattern) => out.replace(pattern, ' '), plainly(statement));
   return read(plain).filter((quantity) => !quantity.year);
 }
 
 /**
  * "(In thousands)", "in millions, except per share data", and the headings of a
- * report from outside the US: "$'000", "A$ million", "US$m".
+ * report from outside the US: "$'000", "A$ million", "US$m", "单位：万元".
  */
-const TABLE_SCALE = /\bin\s+(thousands|millions|billions)\b|\$\s?(?:('000)s?|(million|m))\b/i;
+const TABLE_SCALE = /\bin\s+(thousands|millions|billions)\b|\$\s?(?:('000)s?|(million|m))\b|(?:单位\s*:\s*|\(\s*)(?:人民币)?(千|万|百万|亿)元/i;
 
 /** Everything a quote could be cited for, spelled-out numbers included. */
 export function quotedQuantities(quote: string): Quantity[] {
-  const text = withDigits(fold(quote));
+  const text = withDigits(plainly(quote));
   const header = TABLE_SCALE.exec(text);
   const plain = read(text);
   if (!header) return plain;
   // What follows a header is a cell of its table, or may be: a per-share row is
   // not in thousands. So each figure is offered both ways.
-  const factor = header[2] ? SCALES.thousand! : SCALES[(header[1] ?? header[3]!).toLowerCase().replace(/s$/, '')]!;
+  const factor = header[2] ? SCALES.thousand! : SCALES[(header[1] ?? header[3] ?? header[4]!).toLowerCase().replace(/s$/, '')]!;
   const cells = read(text.slice(header.index + header[0].length))
     .filter((cell) => !cell.scaled && !cell.year && (cell.bare || cell.kind === 'money'))
     .map((cell) => ({

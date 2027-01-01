@@ -55,6 +55,12 @@ describe('quote containment', () => {
     expect(quoteIsContained('The Company "produced" 45,455 metric tons', typeset)).toBe(true);
   });
 
+  it('finds a Chinese quote across the line breaks and wide marks of the page', () => {
+    const page = '报告期内，公司实现营业收\n入 149.91 亿元，同比增长31.83%。';
+    expect(quoteIsContained('公司实现营业收入149.91亿元,同比增长31.83%', page)).toBe(true);
+    expect(quoteIsContained('公司实现营业收入149.91亿元，同比下降31.83%', page)).toBe(false);
+  });
+
   it('rejects a quote that is not in the chunk', () => {
     expect(quoteIsContained('The Company produced 90,000 metric tons', CHUNK)).toBe(false);
   });

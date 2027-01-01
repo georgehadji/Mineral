@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { hanIn, IN_CHINESE } from './chinese.ts';
 import { IMPLEMENTATIONS_BY_CODE, renderPeriod } from './implementations.ts';
 import type { ContextChunk } from './runtime.ts';
 import { CHUNK_BUDGET, selectChunks } from './selection.ts';
@@ -45,6 +46,20 @@ describe('selectChunks', () => {
   it('leaves a snapshot that fits alone', () => {
     const chunks = filing('10-K', null, filler(5));
     expect(selectChunks(chunks, financing)).toEqual(chunks);
+  });
+
+  it('finds the topic in a Chinese report, and takes fewer of its denser pages', () => {
+    const texts = Array.from({ length: 200 }, (_, n) => `第${n}段` + '一般文字'.repeat(450));
+    texts[60] = `公司长期借\n款于2030年到期，利率为3%，以采矿权抵押。${texts[60]}`;
+    const chosen = selectChunks(filing('annual', '2026-04-30', texts), financing);
+    expect(chosen.map((chunk) => chunk.chunkId)).toContain('annual-60');
+    expect(chosen.length).toBeLessThan(CHUNK_BUDGET / 2);
+  });
+
+  it('has a Chinese name for every topic', () => {
+    for (const { topics = [] } of IMPLEMENTATIONS_BY_CODE.values()) {
+      for (const topic of topics) expect(hanIn((IN_CHINESE[topic] ?? []).join('')), topic).toBeGreaterThan(0);
+    }
   });
 
   it('has topics for every module that reads filings', () => {

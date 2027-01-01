@@ -120,7 +120,8 @@ An annual report also gives its yearly figures: revenue, profit, cash flow,
 capital expenditure and the balance sheet, in English or Chinese. Fixed rules
 read them, not a model, and a statement that does not add up is left out with
 the reason. `pnpm figures "Lynas"` reads the reports already stored. Scanned pages
-hold no text and are reported.
+hold no text and are reported. Research reads Chinese reports as well: it writes its claims in English and
+keeps every quote in Chinese.
 
 Filings are stored as immutable document versions addressed by the SHA-256 of
 the bytes as fetched. Re-running the same ingest writes nothing: a filing that

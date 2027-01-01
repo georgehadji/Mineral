@@ -1,88 +1,264 @@
 :root {
-  --bg: #0f1115;
-  --panel: #161a21;
-  --line: #262c36;
-  --text: #dde3ec;
-  --dim: #8b95a5;
-  --link: #7aa7ff;
-  --good: #63c68a;
-  --warn: #d9a441;
-  --bad: #e2707a;
-  /* Chart marks. Checked for contrast and colour blindness against --panel. */
-  --blue: #338ced;
-  --orange: #e76624;
-  --aqua: #00a888;
-  --yellow: #d28e05;
-  --red: #eb6263;
-  --green: #0aac23;
-  --grey: #6b7585;
-  color-scheme: dark;
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --line: #dfe3e9;
+  /* The outline of anything you can press or type in: at least 3:1. */
+  --edge: #7f8795;
+  --text: #191c21;
+  --dim: #59616e;
+  --link: #1a56b8;
+  --on-link: #ffffff;
+  --good: #0a7432;
+  --warn: #855300;
+  --bad: #b3262e;
+  /* Faint fills: under a pointer, for a highlighted step, for a quoted passage, behind a meter. */
+  --hover: #eef1f6;
+  --here: #e4eefb;
+  --cited: #fff6df;
+  --track: #d3e1f5;
+  --axis: #b9c0cb;
+  /* Chart marks. Checked for contrast and colour blindness against --panel, in both themes. */
+  --blue: #2474d4;
+  --orange: #dd5a14;
+  --aqua: #008f74;
+  --yellow: #b57600;
+  --red: #d93a3c;
+  --green: #008a17;
+  --grey: #7f8795;
+
+  --small: 0.875rem;
+  --base: 1rem;
+  --large: 1.125rem;
+  --title: 1.5rem;
+  --display: 2rem;
+
+  --quick: 150ms;
+  --ease: ease-out;
+  --z-tip: 10;
+  --z-skip: 50;
+  /* How tall and wide anything you press is. A finger needs more than a mouse. */
+  --press: 2rem;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115;
+    --panel: #161a21;
+    --line: #262c36;
+    --edge: #6f7a8b;
+    --text: #dde3ec;
+    --dim: #98a2b2;
+    --link: #7aa7ff;
+    --on-link: #0b1020;
+    --good: #63c68a;
+    --warn: #d9a441;
+    --bad: #ef8089;
+    --hover: #1d232d;
+    --here: #14263b;
+    --cited: #1d1a13;
+    --track: #1f3a5a;
+    --axis: #474f5c;
+    --blue: #338ced;
+    --orange: #e76624;
+    --aqua: #00a888;
+    --yellow: #d28e05;
+    --red: #eb6263;
+    --green: #0aac23;
+    --grey: #6b7585;
+  }
+}
+
+@media (pointer: coarse) {
+  :root {
+    --press: 2.75rem;
+  }
 }
 
 * {
   box-sizing: border-box;
 }
 
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  font: var(--base)/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  overflow-wrap: break-word;
+}
+/* A grid or flex child is otherwise never narrower than its longest word. */
+main,
+main * {
+  min-width: 0;
+}
+p,
+blockquote,
+.findings li {
+  max-width: 70ch;
+}
+
+a,
+button,
+summary,
+.column {
+  touch-action: manipulation;
+}
 a {
   color: var(--link);
-  text-decoration: none;
+  text-underline-offset: 0.15em;
+  text-decoration-thickness: 1px;
 }
 a:hover {
+  text-decoration-thickness: 2px;
+}
+/* Room to press a link that stands by itself in a sentence, a list or a table. */
+:where(main a) {
+  display: inline-block;
+  padding: 2px 0;
+}
+/* In lists of links the place says "link"; inside a sentence the underline does. */
+header.top a,
+footer a,
+.jump a,
+a.card {
+  text-decoration: none;
+}
+header.top a:hover,
+footer a:hover {
   text-decoration: underline;
+}
+:focus-visible {
+  outline: 3px solid var(--link);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.skip {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  z-index: var(--z-skip);
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  padding: 10px 14px;
+  transform: translateY(-200%);
+}
+.skip:focus {
+  transform: none;
 }
 
 header.top {
   border-bottom: 1px solid var(--line);
-  padding: 12px 24px;
+  padding: 8px max(24px, calc((100% - 980px) / 2 + 24px));
   display: flex;
-  align-items: baseline;
-  gap: 16px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+}
+header.top nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+header.top a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--press);
+  padding: 0 8px;
+}
+header.top nav a[aria-current] {
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 -2px var(--link);
 }
 header.top .brand {
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--text);
+  margin-left: -8px;
 }
 header.top .spacer {
   flex: 1;
 }
 header.top .who {
   color: var(--dim);
-  font-size: 13px;
+  font-size: var(--small);
+  overflow-wrap: anywhere;
 }
 
 main {
+  width: 100%;
   max-width: 980px;
   margin: 0 auto;
+  flex: 1;
   padding: 24px;
 }
 
+footer {
+  border-top: 1px solid var(--line);
+  margin-top: 40px;
+  padding: 16px max(24px, calc((100% - 980px) / 2 + 24px));
+  font-size: var(--small);
+  color: var(--dim);
+}
+footer p {
+  margin: 0 0 4px;
+}
+footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--press);
+  margin-right: 16px;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+main:focus {
+  outline: none;
+}
 h1 {
-  font-size: 28px;
+  font-size: var(--display);
   line-height: 1.2;
   margin: 0 0 4px;
 }
 h2 {
-  font-size: 20px;
+  font-size: var(--title);
+  line-height: 1.3;
   margin: 40px 0 8px;
   font-weight: 600;
   scroll-margin-top: 12px;
 }
 h3 {
-  font-size: 14px;
+  font-size: var(--large);
+  line-height: 1.4;
   margin: 0 0 6px;
 }
 
 .sub {
   color: var(--dim);
-  font-size: 13px;
+  font-size: var(--small);
   margin: 0 0 8px;
 }
 
@@ -97,17 +273,21 @@ h3 {
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 14px;
+  font-size: var(--small);
 }
 th {
   text-align: left;
   color: var(--dim);
   font-weight: 500;
-  font-size: 12px;
+  font-size: 0.8125rem;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   border-bottom: 1px solid var(--line);
   padding: 6px 10px 6px 0;
+}
+td a {
+  min-height: 1.75rem;
+  max-width: 100%;
 }
 td {
   padding: 7px 10px 7px 0;
@@ -121,7 +301,7 @@ td.num {
 
 .tag {
   display: inline-block;
-  font-size: 11px;
+  font-size: 0.8125rem;
   letter-spacing: 0.06em;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -151,11 +331,11 @@ td.num {
   min-width: 90px;
 }
 .counts .n {
-  font-size: 20px;
+  font-size: 1.25rem;
   font-variant-numeric: tabular-nums;
 }
 .counts .k {
-  font-size: 12px;
+  font-size: 0.8125rem;
   color: var(--dim);
 }
 
@@ -167,8 +347,9 @@ blockquote {
 }
 
 .chunk {
+  max-width: 80ch;
   white-space: pre-wrap;
-  font-size: 14px;
+  font-size: var(--small);
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -176,7 +357,7 @@ blockquote {
 }
 .chunk.cited {
   border-color: var(--warn);
-  background: #1d1a13;
+  background: var(--cited);
 }
 
 form.inline {
@@ -186,52 +367,194 @@ button,
 input {
   font: inherit;
 }
-button {
+button,
+.confirm > summary {
   background: var(--link);
-  color: #0b1020;
-  border: 0;
+  color: var(--on-link);
+  border: 1px solid transparent;
   border-radius: 6px;
-  padding: 7px 14px;
+  min-height: var(--press);
+  padding: 4px 14px;
   font-weight: 600;
   cursor: pointer;
+  transition: opacity var(--quick) var(--ease), transform var(--quick) var(--ease);
+}
+button:hover,
+.confirm > summary:hover {
+  opacity: 0.88;
+}
+button:active,
+.confirm > summary:active {
+  transform: scale(0.98);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
 }
 button.quiet {
   background: transparent;
-  color: var(--dim);
-  border: 1px solid var(--line);
+  color: var(--text);
+  border: 1px solid var(--edge);
   font-weight: 400;
 }
 input[type='text'],
 input[type='email'],
 input[type='password'] {
-  background: #0c0f14;
-  border: 1px solid var(--line);
+  background: var(--bg);
+  border: 1px solid var(--edge);
   border-radius: 6px;
   color: var(--text);
+  min-height: 2.75rem;
   padding: 8px 10px;
   width: 100%;
 }
+input:hover {
+  border-color: var(--text);
+}
+input[aria-invalid='true'] {
+  border: 2px solid var(--bad);
+}
 label {
   display: block;
-  font-size: 12px;
-  color: var(--dim);
-  margin: 10px 0 4px;
+  font-weight: 600;
+  margin: 16px 0 4px;
 }
 
 .error {
   color: var(--bad);
-  font-size: 13px;
+  margin: 4px 0 8px;
 }
-.crumbs {
-  font-size: 13px;
+.error::before {
+  content: "! ";
+  font-weight: 700;
+}
+.problems {
+  border: 2px solid var(--bad);
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+.problems p {
+  margin: 0;
+}
+.problems ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+.problems a {
+  display: inline-block;
+  padding: 4px 0;
+}
+.form {
+  max-width: 420px;
+}
+.with-button {
+  display: flex;
+  gap: 8px;
+}
+main button {
+  flex-shrink: 0;
+  min-width: max-content;
+}
+.crumbs ol {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: var(--small);
   color: var(--dim);
-  margin-bottom: 10px;
+}
+.crumbs li,
+.crumbs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--press);
+}
+.crumbs li + li::before {
+  content: "/";
+  margin-right: 8px;
+}
+
+/* Asks once more before something that spends money. Works without script. */
+.confirm {
+  display: inline-block;
+  max-width: 100%;
+  margin: 8px 0;
+}
+.confirm > summary {
+  display: inline-flex;
+  align-items: center;
+  list-style: none;
+}
+.confirm > summary::-webkit-details-marker {
+  display: none;
+}
+.confirm[open] > summary {
+  background: transparent;
+  color: var(--text);
+  border-color: var(--edge);
+}
+.confirm .panel {
+  margin: 8px 0 0;
+}
+
+/* Steps of a run, in order, with where it stands. */
+.steps {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 8px;
+}
+.steps li {
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--edge);
+  border-radius: 6px;
+  background: var(--panel);
+  padding: 10px 12px;
+}
+.steps li.done {
+  border-top-color: var(--good);
+}
+.steps li.now {
+  border-top-color: var(--blue);
+}
+.steps li.bad {
+  border-top-color: var(--bad);
+}
+.steps .sub {
+  display: block;
+  margin: 0;
+}
+
+/* Shown only when a page takes long enough to wonder about. */
+.loading {
+  animation: appear 0s 250ms both;
+}
+.loading div {
+  background: var(--line);
+  border-radius: 8px;
+  height: 120px;
+  margin-bottom: 12px;
+}
+.loading div:first-of-type {
+  height: 40px;
+  width: 50%;
+}
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
 }
 
 /* --- company pages, for a reader new to all of it --- */
 
 .lead {
-  font-size: 17px;
+  font-size: var(--large);
   max-width: 68ch;
 }
 .eyebrow {
@@ -253,8 +576,21 @@ label {
   padding: 20px;
   margin-top: 16px;
 }
+/* A whole sentence as the title reads better a little smaller. */
+.statement {
+  font-size: var(--title);
+  line-height: 1.35;
+  max-width: 60ch;
+  margin-bottom: 12px;
+}
+.labels {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
 .verdict {
-  font-size: 32px;
+  font-size: var(--display);
   font-weight: 600;
   line-height: 1.15;
   margin: 4px 0 8px;
@@ -267,10 +603,16 @@ label {
   margin: 16px 0;
 }
 .jump a {
-  border: 1px solid var(--line);
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--press);
+  border: 1px solid var(--edge);
   border-radius: 999px;
-  padding: 5px 12px;
-  font-size: 13px;
+  padding: 0 14px;
+  font-size: var(--small);
+}
+.jump a:hover {
+  background: var(--hover);
 }
 
 .tiles,
@@ -290,7 +632,7 @@ label {
   margin: 0 0 6px;
 }
 .answer {
-  font-size: 20px;
+  font-size: 1.25rem;
   font-weight: 600;
 }
 .badge {
@@ -299,7 +641,7 @@ label {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  font-size: 14px;
+  font-size: var(--small);
   border: 1.5px solid var(--dim);
   color: var(--dim);
   vertical-align: 2px;
@@ -318,16 +660,27 @@ label {
   gap: 4px;
   color: var(--text);
 }
+.card {
+  border-color: var(--edge);
+  transition: transform var(--quick) var(--ease);
+}
 .card:hover {
   border-color: var(--link);
-  text-decoration: none;
+  background: var(--hover);
+}
+.card:active {
+  transform: scale(0.99);
+}
+.card h3,
+.chain h3 {
+  margin: 0;
 }
 .card .sub {
   margin: 0;
 }
 
 .sure {
-  font-size: 13px;
+  font-size: var(--small);
   color: var(--dim);
   margin: 4px 0;
 }
@@ -336,7 +689,7 @@ label {
   width: 100%;
   max-width: 220px;
   border-radius: 3px;
-  background: #1f3a5a;
+  background: var(--track);
   margin-top: 4px;
 }
 .meter div {
@@ -347,6 +700,14 @@ label {
 
 details > summary {
   cursor: pointer;
+  min-height: var(--press);
+  padding: 4px 0;
+}
+.confirm > summary {
+  padding: 4px 14px;
+}
+details > summary:hover {
+  text-decoration: underline;
 }
 .ask > summary {
   font-weight: 600;
@@ -359,12 +720,14 @@ details > summary {
   margin-bottom: 10px;
 }
 .proof {
-  font-size: 13px;
-  white-space: nowrap;
+  font-size: var(--small);
+  display: inline-block;
+  padding: 4px 0;
 }
 
 .key {
   display: inline-block;
+  margin-right: 4px;
   width: 10px;
   height: 10px;
   border-radius: 3px;
@@ -417,22 +780,22 @@ details > summary {
   gap: 2px;
   counter-increment: step;
 }
-.chain li strong::before {
+.chain h3::before {
   content: counter(step) ". ";
 }
-.chain li:not(.here) strong {
+.chain li:not(.here) h3 {
   color: var(--dim);
   font-weight: 500;
 }
 .chain li.here {
   border-color: var(--blue);
-  background: #14263b;
+  background: var(--here);
 }
 .chain .sub {
   margin: 0;
 }
 .chain .site {
-  font-size: 13px;
+  font-size: var(--small);
   margin-top: 6px;
 }
 .chain .site .sub {
@@ -455,7 +818,7 @@ details > summary {
   flex-direction: column;
 }
 .chart h3 {
-  font-size: 16px;
+  font-size: var(--base);
 }
 .legend {
   list-style: none;
@@ -464,7 +827,7 @@ details > summary {
   gap: 4px 16px;
   margin: 8px 0 0;
   padding: 0;
-  font-size: 13px;
+  font-size: var(--small);
   color: var(--dim);
 }
 .legend strong {
@@ -489,7 +852,7 @@ details > summary {
   left: 0;
   right: 0;
   border-bottom: 1px solid var(--line);
-  font-size: 11px;
+  font-size: 0.8125rem;
   line-height: 14px;
   color: var(--dim);
   pointer-events: none;
@@ -502,7 +865,7 @@ details > summary {
 }
 .column:hover,
 .column:focus-visible {
-  background: #1d232d;
+  background: var(--hover);
 }
 /* Room above and below the bars for the figure on each one. */
 .plot {
@@ -518,7 +881,7 @@ details > summary {
   left: 0;
   right: 0;
   height: 1px;
-  background: #474f5c;
+  background: var(--axis);
 }
 .slot {
   position: relative;
@@ -539,7 +902,7 @@ details > summary {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  font-size: 12px;
+  font-size: 0.8125rem;
   white-space: nowrap;
 }
 .value {
@@ -559,7 +922,7 @@ details > summary {
 }
 .year {
   text-align: center;
-  font-size: 12px;
+  font-size: 0.8125rem;
   color: var(--dim);
   height: 24px;
   line-height: 20px;
@@ -567,15 +930,15 @@ details > summary {
 .tip {
   display: none;
   position: absolute;
-  z-index: 1;
+  z-index: var(--z-tip);
   bottom: 100%;
   left: 50%;
   transform: translateX(-50%);
-  background: #0c0f14;
-  border: 1px solid var(--line);
+  background: var(--panel);
+  border: 1px solid var(--edge);
   border-radius: 6px;
   padding: 8px 10px;
-  font-size: 13px;
+  font-size: var(--small);
   white-space: nowrap;
   color: var(--dim);
   pointer-events: none;
@@ -597,14 +960,16 @@ details > summary {
   transform: none;
 }
 .numbers {
-  font-size: 13px;
+  font-size: var(--small);
   margin-top: auto;
 }
 .numbers summary {
   color: var(--dim);
 }
+/* Wide tables slide inside their own box, so the page itself never does. */
 .scroll {
   overflow-x: auto;
+  margin-bottom: 12px;
 }
 
 .rows {
@@ -633,7 +998,7 @@ details > summary {
   gap: 20px 16px;
 }
 .reasons h3 {
-  font-size: 16px;
+  font-size: var(--base);
 }
 .reason .foot {
   display: flex;
@@ -657,7 +1022,7 @@ details > summary {
   position: relative;
   height: 4px;
   border-radius: 2px;
-  background: #1f3a5a;
+  background: var(--track);
   margin: 14px 6px 8px;
 }
 .range .dot {
@@ -674,7 +1039,7 @@ details > summary {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  font-size: 12px;
+  font-size: 0.8125rem;
   color: var(--dim);
 }
 
@@ -690,23 +1055,30 @@ details > summary {
 .words dd {
   margin: 2px 0 0;
   color: var(--dim);
-  font-size: 14px;
+  font-size: var(--small);
 }
 
 .expert {
   margin-top: 40px;
   border-top: 1px solid var(--line);
   padding-top: 16px;
-  overflow-x: auto;
 }
 .expert > summary {
-  font-size: 16px;
+  font-size: var(--large);
   font-weight: 600;
 }
 
 @media (max-width: 720px) {
   main {
     padding: 16px;
+  }
+  header.top,
+  footer {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .scroll.wide table {
+    min-width: 40rem;
   }
   .hero {
     grid-template-columns: 1fr;

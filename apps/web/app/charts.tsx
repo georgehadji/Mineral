@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import type { FigureCode, FigureView, FiscalYearView } from '@mineral/db';
 import { cash, yearLabel } from '../lib/plain';
+import { Table } from './ui';
 
 /**
  * Charts as plain HTML: a bar is a box whose size is a stored figure over the
@@ -81,7 +82,7 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
         <ul className="legend">
           {legend.map(({ tone, label }) => (
             <li key={label}>
-              <i className={`key ${tone}`} /> {label}
+              <i className={`key ${tone}`} />{label}
             </li>
           ))}
         </ul>
@@ -156,13 +157,12 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
       )}
       <details className="numbers">
         <summary>Show the numbers and their filings</summary>
-        <div className="scroll">
-          <table>
+                  <Table label={`${series.map((one) => one.label).join(' and ')} by financial year`}>
             <thead>
               <tr>
-                <th>Financial year</th>
+                <th scope="col">Financial year</th>
                 {series.map((one) => (
-                  <th key={one.code}>{one.label}</th>
+                  <th key={one.code} scope="col">{one.label}</th>
                 ))}
               </tr>
             </thead>
@@ -178,8 +178,7 @@ export function YearColumns({ years, series: asked }: { years: readonly FiscalYe
                 </tr>
               ))}
             </tbody>
-          </table>
-        </div>
+          </Table>
       </details>
     </>
   );
@@ -257,7 +256,7 @@ export function Parts({ parts }: { parts: readonly { key: string; label: string;
       <ul className="legend">
         {shown.map(({ key, label, count }) => (
           <li key={key}>
-            <i className={`key ${key}`} /> <strong>{count}</strong> {label}
+            <i className={`key ${key}`} /><strong>{count}</strong> {label}
           </li>
         ))}
       </ul>

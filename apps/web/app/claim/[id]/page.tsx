@@ -1,9 +1,13 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { claimDetail } from '@mineral/db';
 import { pool } from '../../../lib/pool';
 import { isUuid, day, exact, pct, stamp } from '../../../lib/format';
-import { Status, Tier } from '../../ui';
+import { dateLabel, trustOf } from '../../../lib/plain';
+import { Crumbs, Status, Table, Tier } from '../../ui';
+
+export const metadata: Metadata = { title: 'Statement' };
 
 export default async function ClaimPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -13,10 +17,12 @@ export default async function ClaimPage({ params }: { params: Promise<{ id: stri
 
   return (
     <>
-      <p className="crumbs">
-        <Link href={`/company/${claim.companyId}`}>{claim.companyName}</Link> · claim
+      <Crumbs trail={[[`/company/${claim.companyId}`, claim.companyName]]} here="Statement" />
+      <h1 className="statement">{claim.statement}</h1>
+      <p>
+        <i className={`key ${trustOf(claim.status).key}`} />{trustOf(claim.status).label}. The
+        evidence below is what it rests on.
       </p>
-      <h1>{claim.statement}</h1>
       <p className="sub">
         <Status status={claim.status} /> · confidence {pct(claim.confidence)} · {claim.claimType} ·
         key <code>{claim.claimKey}</code>
@@ -28,7 +34,7 @@ export default async function ClaimPage({ params }: { params: Promise<{ id: stri
           <>
             {' · '}
             <Link href={`/run/${claim.runId}`}>run {claim.runId.slice(0, 8)}</Link>
-            {claim.asOfDate ? ` as of ${day(claim.asOfDate)}` : ''}
+            {claim.asOfDate ? ` as of ${dateLabel(claim.asOfDate)}` : ''}
           </>
         ) : null}
       </p>
@@ -60,17 +66,17 @@ export default async function ClaimPage({ params }: { params: Promise<{ id: stri
             )}
 
             {citation.documentVersionId && (
-              <p className="sub" style={{ marginTop: 8 }}>
+              <p className="sub">
                 <Link
-                  href={`/document/${citation.documentVersionId}${
-                    citation.chunkId ? `?chunk=${citation.chunkId}` : ''
+                  href={`/document/${citation.documentVersionId}?claim=${claim.claimId}${
+                    citation.chunkId ? `&chunk=${citation.chunkId}#chunk-${citation.chunkId}` : ''
                   }`}
                 >
                   {citation.documentTitle ?? 'the filing'}
                 </Link>
                 {citation.documentType ? ` · ${citation.documentType}` : ''}
                 {citation.externalId ? ` · ${citation.externalId}` : ''}
-                {citation.publishedAt ? ` · filed ${day(citation.publishedAt)}` : ''}
+                {citation.publishedAt ? ` · filed ${dateLabel(day(citation.publishedAt))}` : ''}
                 {citation.sectionPath ? ` · ${citation.sectionPath}` : ''}
                 {citation.pageNo !== null ? ` · page ${citation.pageNo}` : ''}
               </p>
@@ -82,13 +88,13 @@ export default async function ClaimPage({ params }: { params: Promise<{ id: stri
       {claim.checks.length > 0 && (
         <>
           <h2>Verification</h2>
-          <table>
+          <Table label="Checks" wide>
             <thead>
               <tr>
-                <th>Check</th>
-                <th>Result</th>
-                <th>Message</th>
-                <th>When</th>
+                <th scope="col">Check</th>
+                <th scope="col">Result</th>
+                <th scope="col">Message</th>
+                <th scope="col">When</th>
               </tr>
             </thead>
             <tbody>
@@ -103,7 +109,7 @@ export default async function ClaimPage({ params }: { params: Promise<{ id: stri
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </>
       )}
 
@@ -114,11 +120,11 @@ export default async function ClaimPage({ params }: { params: Promise<{ id: stri
             Disagreement is kept rather than averaged away (invariant C.13), so both answers stay
             readable.
           </p>
-          <table>
+          <Table label="Answers from other runs" wide>
             <tbody>
               {claim.otherVersions.map((other) => (
                 <tr key={other.claimId}>
-                  <td className="num sub">{day(other.asOfDate)}</td>
+                  <td className="num sub">{other.asOfDate ? dateLabel(day(other.asOfDate)) : '--'}</td>
                   <td>
                     <Status status={other.status} />
                   </td>
@@ -128,7 +134,7 @@ export default async function ClaimPage({ params }: { params: Promise<{ id: stri
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </>
       )}
     </>

@@ -45,10 +45,25 @@ export function day(value: string | null): string {
   return value.slice(0, 10);
 }
 
+const STAMP = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  timeZone: 'UTC',
+});
+
+/** "1 Jan 2027, 14:42 UTC". The database writes "2027-01-01 16:42:49.1+02" in
+ *  whatever zone it runs in, so the zone is read rather than dropped. */
 export function stamp(value: string | null): string {
   if (!value) return '--';
-  return value.slice(0, 16).replace('T', ' ');
+  const at = new Date(value.replace(' ', 'T').replace(/([+-]\d\d)$/, '$1:00'));
+  return Number.isNaN(at.getTime()) ? value : `${STAMP.format(at)} UTC`;
 }
+
+/** "1,204,311" */
+export const count = (value: number): string => PLAIN.format(value);
 
 export function bytes(value: number | null): string {
   if (value === null) return '--';

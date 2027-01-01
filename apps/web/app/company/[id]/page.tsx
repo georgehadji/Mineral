@@ -1,3 +1,5 @@
+import { cache } from 'react';
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { companyOverview, companyPage, type FindingView, type ThesisNodeView } from '@mineral/db';
@@ -12,7 +14,6 @@ import {
   exchangeName,
   FINDING_QUESTIONS,
   fourQuestions,
-  GLOSSARY,
   headline,
   outputWords,
   siteStatusWords,
@@ -23,7 +24,8 @@ import {
   yearPhrase,
 } from '../../../lib/plain';
 import { ChartCard, Meter, Parts, Range, Rows, YearColumns, type Series } from '../../charts';
-import { Refusal, Status, Verdict } from '../../ui';
+import { SubmitButton } from '../../controls';
+import { Confirm, Crumbs, Glossary, Refusal, Status, Table, Verdict } from '../../ui';
 
 const GROUPS: [string, string, string][] = [
   ['DRIVER', 'What matters most', 'The things that will decide how well this company does.'],
@@ -77,7 +79,7 @@ function Proof({ node }: { node: ThesisNodeView }) {
     const trust = trustOf(anchor.status);
     return (
       <Link href={`/claim/${anchor.claimId}`} className="proof">
-        <i className={`key ${trust.key}`} /> {trust.label}
+        <i className={`key ${trust.key}`} />{trust.label}
       </Link>
     );
   }
@@ -95,10 +97,18 @@ function Finding({ finding }: { finding: FindingView }) {
     <li>
       {finding.statement}{' '}
       <Link href={`/claim/${finding.claimId}`} className="proof">
-        <i className={`key ${trust.key}`} /> {trust.label}
+        <i className={`key ${trust.key}`} />{trust.label}
       </Link>
     </li>
   );
+}
+
+const load = cache((id: string) => companyPage(pool, id));
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  const { id } = await params;
+  const company = isUuid(id) ? (await load(id))?.company : undefined;
+  return { title: company ? (company.commonName ?? company.legalName) : 'Not found' };
 }
 
 export default async function CompanyPage({
@@ -111,7 +121,7 @@ export default async function CompanyPage({
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const { refused } = await searchParams;
-  const page = await companyPage(pool, id);
+  const page = await load(id);
   if (!page) notFound();
 
   const viewer = await currentViewer();
@@ -170,9 +180,7 @@ export default async function CompanyPage({
 
   return (
     <>
-      <p className="crumbs">
-        <Link href="/">Companies</Link>
-      </p>
+      <Crumbs here={name} />
       <h1>{name}</h1>
       <p className="sub">
         {[
@@ -186,7 +194,7 @@ export default async function CompanyPage({
       {thesis ? (
         <section className="panel hero">
           <div>
-            <p className="eyebrow">Our research says</p>
+            <p className="eyebrow">Our research says <span className="tag">written by AI</span></p>
             <p className="verdict">{verdictWords(thesis.verdict).title}</p>
             <p className="sub">{verdictWords(thesis.verdict).meaning}</p>
             <Meter value={thesis.confidence} label="How sure the research is of this:" />
@@ -248,6 +256,7 @@ export default async function CompanyPage({
       {answers.length > 0 && (
         <section>
           <h2 id="about">What it does</h2>
+          <p className="sub">Written by AI from the filings. Open a question to read its answer.</p>
           {answers.map(({ question, list }, index) => (
             <details key={question} className="panel ask" open={index < 2}>
               <summary>{question}</summary>
@@ -274,7 +283,7 @@ export default async function CompanyPage({
             const sites = facilities.filter((site) => site.stageCode === stage.code);
             return (
               <li key={stage.code} className={sites.length > 0 ? 'here' : ''}>
-                <strong>{stage.name}</strong>
+                <h3>{stage.name}</h3>
                 <span className="sub">{stageWords(stage.code)}</span>
                 {sites.map((site) => (
                   <span key={site.facilityId} className="site">
@@ -297,8 +306,8 @@ export default async function CompanyPage({
         <section>
           <h2 id="money">Its money</h2>
           <p className="sub">
-            Every bar is a figure the company reported to the US stock market regulator. Hover over or
-            tap a year for details.
+            Every bar is a figure the company reported to the US stock market regulator. Point at a
+            year, or tap it, for details.
             {thesis && years.length > 0 &&
               ` The newest full year here is ${yearPhrase(years.at(-1)!.periodEnd)}. The research above may quote newer reports.`}
           </p>
@@ -428,14 +437,7 @@ export default async function CompanyPage({
 
       <section>
         <h2 id="words">Words explained</h2>
-        <dl className="words">
-          {GLOSSARY.map(([word, meaning]) => (
-            <div key={word}>
-              <dt>{word}</dt>
-              <dd>{meaning}</dd>
-            </div>
-          ))}
-        </dl>
+        <Glossary />
       </section>
 
       <details className="expert">
@@ -479,7 +481,7 @@ export default async function CompanyPage({
       {leaned.length > 0 && (
         <>
           <h2>Assumptions the thesis names</h2>
-          <table>
+          <Table label="Assumptions the thesis names" wide>
             <tbody>
               {leaned.map((node) => (
                 <tr key={node.nodeId}>
@@ -491,7 +493,7 @@ export default async function CompanyPage({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </>
       )}
 
@@ -502,12 +504,12 @@ export default async function CompanyPage({
             {valuation.method} · {valuation.engine} {valuation.engineVersion} · scenario{' '}
             {valuation.scenarioName ?? '--'} · {stamp(valuation.calculatedAt)}
           </p>
-          <table>
+          <Table label="Value estimate">
             <thead>
               <tr>
-                <th>Output</th>
-                <th>Value</th>
-                {ranged && <th>Range across scenarios</th>}
+                <th scope="col">Output</th>
+                <th scope="col">Value</th>
+                {ranged && <th scope="col">Range across scenarios</th>}
               </tr>
             </thead>
             <tbody>
@@ -525,16 +527,16 @@ export default async function CompanyPage({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
 
-          <h3 style={{ marginTop: 18 }}>What went in</h3>
-          <table>
+          <h3>What went in</h3>
+          <Table label="What went into the value estimate" wide>
             <thead>
               <tr>
-                <th>Input</th>
-                <th>Value</th>
-                <th>Kind</th>
-                <th>Source</th>
+                <th scope="col">Input</th>
+                <th scope="col">Value</th>
+                <th scope="col">Kind</th>
+                <th scope="col">Source</th>
               </tr>
             </thead>
             <tbody>
@@ -561,7 +563,7 @@ export default async function CompanyPage({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </>
       )}
 
@@ -569,14 +571,14 @@ export default async function CompanyPage({
       {assumptions.length === 0 ? (
         <p className="sub">No assumptions proposed for this company yet.</p>
       ) : (
-        <table>
+        <Table label="Assumptions" wide>
           <thead>
             <tr>
-              <th>Code</th>
-              <th>Value</th>
-              <th>Range</th>
-              <th>Status</th>
-              <th>Basis</th>
+              <th scope="col">Code</th>
+              <th scope="col">Value</th>
+              <th scope="col">Range</th>
+              <th scope="col">Status</th>
+              <th scope="col">Basis</th>
             </tr>
           </thead>
           <tbody>
@@ -612,7 +614,7 @@ export default async function CompanyPage({
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       )}
 
       <h2>Evidence</h2>
@@ -659,25 +661,29 @@ export default async function CompanyPage({
       </p>
       <Refusal code={refused} />
       {viewer ? (
-        <form action={startRun} className="inline">
-          <input type="hidden" name="companyId" value={company.companyId} />
-          <button type="submit">Start a run</button>
-        </form>
+        <Confirm
+          ask="Start a run"
+          why="This pays for AI model calls, takes several minutes and cannot be undone. The result replaces the research at the top of this page. Earlier runs stay listed below."
+        >
+          <form action={startRun} className="inline">
+            <input type="hidden" name="companyId" value={company.companyId} />
+            <SubmitButton pending="Starting…">Yes, start it</SubmitButton>
+          </form>
+        </Confirm>
       ) : (
         <p className="sub">
           <Link href="/sign-in">Sign in</Link> to start a run. Reading needs no account; starting one
           spends money on model calls, so it does.
         </p>
       )}
-      <div className="scroll">
-      <table style={{ marginTop: 12 }}>
+            <Table label="Research runs" wide>
         <thead>
           <tr>
-            <th>Run</th>
-            <th>As of</th>
-            <th>Status</th>
-            <th>Claims</th>
-            <th>Requested</th>
+            <th scope="col">Run</th>
+            <th scope="col">As of</th>
+            <th scope="col">Status</th>
+            <th scope="col">Claims</th>
+            <th scope="col">Requested</th>
           </tr>
         </thead>
         <tbody>
@@ -686,7 +692,7 @@ export default async function CompanyPage({
               <td>
                 <Link href={`/run/${run.runId}`}>{run.runId.slice(0, 8)}</Link>
               </td>
-              <td className="num">{day(run.asOfDate)}</td>
+              <td className="num">{dateLabel(run.asOfDate)}</td>
               <td>
                 <Status status={run.status} />
               </td>
@@ -697,13 +703,12 @@ export default async function CompanyPage({
           {runs.length === 0 && (
             <tr>
               <td colSpan={5} className="sub">
-                No runs yet.
+                No runs yet. {viewer ? 'Start the first one above.' : 'Sign in to start the first one.'}
               </td>
             </tr>
           )}
         </tbody>
-      </table>
-      </div>
+      </Table>
     </>
   );
 }

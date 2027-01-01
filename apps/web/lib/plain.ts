@@ -256,6 +256,11 @@ export const FINDING_QUESTIONS: readonly [string, string][] = [
   ['capital_structure', 'Where does its money come from?'],
 ];
 
+/** The question a research module answers, or its code in words. */
+export const moduleWords = (code: string) =>
+  FINDING_QUESTIONS.find(([module]) => module === code)?.[1] ??
+  `${code.charAt(0).toUpperCase()}${code.slice(1).replace(/_/g, ' ')}`;
+
 /** How far to trust a statement. Groups the statuses of docs/domain. */
 export const TRUST = [
   { key: 'checked', label: 'Checked against its source', statuses: ['VERIFIED', 'CALCULATED'] },

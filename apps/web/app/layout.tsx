@@ -1,12 +1,25 @@
 import type { ReactNode } from 'react';
+import type { Viewport } from 'next';
 import Link from 'next/link';
 import { signOut } from '../lib/actions';
 import { currentViewer } from '../lib/session';
+import { SubmitButton } from './controls';
+import { Nav } from './nav';
 import './globals.css';
 
 export const metadata = {
-  title: 'Mineral',
-  description: 'Versioned, evidence-backed investment theses.',
+  title: { default: 'Mineral', template: '%s · Mineral' },
+  description: 'The companies behind rare-earth magnets, explained in plain words from their filings.',
+};
+
+/** Zooming stays allowed: nothing here sets a maximum scale. */
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#f6f7f9' },
+    { media: '(prefers-color-scheme: dark)', color: '#0f1115' },
+  ],
 };
 
 /** Nothing is cached: every page is a read model over rows that a run can
@@ -19,12 +32,16 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   // Browser extensions such as LastPass add attributes to <html> before React
   // starts. This accepts them on this one element, not on anything inside it.
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body>
+    <html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning>
+      <body id="top">
+        <a href="#main" className="skip">
+          Skip to the content
+        </a>
         <header className="top">
           <Link href="/" className="brand">
             Mineral
           </Link>
+          <Nav />
           <span className="spacer" />
           {viewer ? (
             <>
@@ -33,9 +50,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
                   environment rather than from a session. */}
               {!viewer.local && (
                 <form action={signOut} className="inline">
-                  <button type="submit" className="quiet">
+                  <SubmitButton className="quiet" pending="Signing out…">
                     Sign out
-                  </button>
+                  </SubmitButton>
                 </form>
               )}
             </>
@@ -43,7 +60,17 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             <Link href="/sign-in">Sign in</Link>
           )}
         </header>
-        <main>{children}</main>
+        <main id="main" tabIndex={-1}>
+          {children}
+        </main>
+        <footer>
+          <p>
+            An AI wrote the research here from company filings, and it can be wrong. Not investment
+            advice.
+          </p>
+          <Link href="/help">How to read Mineral</Link>
+          <a href="#top">Back to the top</a>
+        </footer>
       </body>
     </html>
   );

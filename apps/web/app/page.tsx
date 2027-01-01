@@ -11,7 +11,7 @@ function Card({ company }: { company: CompanyListItem }) {
   const has = company.documents + company.promotedFacts > 0;
   return (
     <Link href={`/company/${company.companyId}`} className="panel card">
-      <strong>{company.commonName ?? company.legalName}</strong>
+      <h3>{company.commonName ?? company.legalName}</h3>
       <span className="sub">
         {[countryName(company.countryCode), company.listings.map((l) => l.ticker).join(', ')]
           .filter(Boolean)
@@ -58,6 +58,14 @@ export default async function Home() {
         companies dig them up, refine them or turn them into magnets. Pick one to see how it is doing, in
         plain words.
       </p>
+      {companies.length === 0 && (
+        <div className="panel">
+          <p>
+            <strong>No companies yet.</strong> The database has none loaded. The README says how to add
+            them, then reload this page.
+          </p>
+        </div>
+      )}
       {groups.map(
         ([title, hint, list]) =>
           list.length > 0 && (

@@ -1,8 +1,13 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { supplyChain } from '@mineral/db';
 import { pool } from '../../../lib/pool';
 import { exact, pct, stamp } from '../../../lib/format';
+import { dateLabel } from '../../../lib/plain';
+import { Crumbs, Table } from '../../ui';
+
+export const metadata: Metadata = { title: 'Supply chain' };
 
 /**
  * The supply-chain page (report J.11). It shows a chain as what it is: an
@@ -25,31 +30,29 @@ export default async function SupplyChainPage({
   if (!chain) notFound();
 
   const focus = chain.materials.find((material) => material.code === chain.focus);
+  const names = new Map(chain.materials.map((material) => [material.code, material.name]));
   const measured = chain.materials.filter((material) => material.producers.length > 0);
 
   return (
     <>
-      <p className="crumbs">
-        <Link href="/">Companies</Link> · supply chain
-      </p>
+      <Crumbs here="Supply chain" />
       <h1>{focus?.name ?? chain.focus}</h1>
       <p className="sub">
-        {chain.materials.length} materials across {chain.stages.length} stages, connected by what
-        supplies what. The chain is structure and is seeded; quantities are measurement and arrive
-        with a filing behind them. An operator sits between the two: a named site that puts a
-        company at a stage without claiming a tonne.
+        Each row is one material on the way from ore to motor, and which companies work on it.
+        Producers counts companies with a measured output on record. Operators are named in a filing as
+        having a site there, with no amount given.
       </p>
 
       <h2>The chain</h2>
-      <table>
+      <Table label="Materials along the chain" wide>
         <thead>
           <tr>
-            <th>Stage</th>
-            <th>Material</th>
-            <th>Elements</th>
-            <th>Supplies</th>
-            <th>Operators</th>
-            <th className="num">Producers</th>
+            <th scope="col">Stage</th>
+            <th scope="col">Material</th>
+            <th scope="col">Elements</th>
+            <th scope="col">Supplies</th>
+            <th scope="col">Operators</th>
+            <th scope="col" className="num">Producers</th>
           </tr>
         </thead>
         <tbody>
@@ -79,9 +82,9 @@ export default async function SupplyChainPage({
                 {material.supplies.length === 0
                   ? 'end of chain'
                   : material.supplies.map((downstream) => (
-                      <span key={downstream}>
-                        <Link href={`/supply-chain/${downstream}`}>{downstream}</Link>{' '}
-                      </span>
+                      <div key={downstream}>
+                        <Link href={`/supply-chain/${downstream}`}>{names.get(downstream) ?? downstream}</Link>
+                      </div>
                     ))}
               </td>
               {/*
@@ -103,7 +106,7 @@ export default async function SupplyChainPage({
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
 
       <h2>Where it narrows</h2>
       {measured.length === 0 ? (
@@ -139,8 +142,8 @@ export default async function SupplyChainPage({
                   {material.concentration.basis && (
                     <p className="sub">
                       Compares {material.concentration.basis} output for{' '}
-                      {material.concentration.periodStart ?? '?'} to{' '}
-                      {material.concentration.periodEnd ?? '?'}.
+                      {material.concentration.periodStart ? dateLabel(material.concentration.periodStart) : '?'} to{' '}
+                      {material.concentration.periodEnd ? dateLabel(material.concentration.periodEnd) : '?'}.
                       {material.concentration.missing.length > 0 &&
                         ` No comparable figure for ${material.concentration.missing.join(', ')}.`}
                     </p>
@@ -152,14 +155,14 @@ export default async function SupplyChainPage({
                   <code>pnpm chain {material.code} --measure</code>.
                 </p>
               )}
-              <table>
+              <Table label="Producers" wide>
                 <thead>
                   <tr>
-                    <th>Producer</th>
-                    <th className="num">Quantity</th>
-                    <th className="num">Share</th>
-                    <th>Period</th>
-                    <th>Source</th>
+                    <th scope="col">Producer</th>
+                    <th scope="col" className="num">Quantity</th>
+                    <th scope="col" className="num">Share</th>
+                    <th scope="col">Period</th>
+                    <th scope="col">Source</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -178,8 +181,8 @@ export default async function SupplyChainPage({
                         <td className="num">{share === undefined ? '--' : pct(share)}</td>
                         <td className="sub">
                           {producer.periodStart && producer.periodEnd
-                            ? `${producer.periodStart} to ${producer.periodEnd}`
-                            : (producer.periodEnd ?? '--')}
+                            ? `${dateLabel(producer.periodStart)} to ${dateLabel(producer.periodEnd)}`
+                            : (producer.periodEnd ? dateLabel(producer.periodEnd) : '--')}
                           {producer.basis ? `, ${producer.basis}` : ', basis not recorded'}
                         </td>
                         <td>
@@ -195,7 +198,7 @@ export default async function SupplyChainPage({
                     );
                   })}
                 </tbody>
-              </table>
+              </Table>
             </section>
           );
         })

@@ -1,5 +1,8 @@
+import type { ReactNode } from 'react';
+import Link from 'next/link';
 import type { FailureReason } from '@mineral/db';
 import type { RunRefusal } from '@mineral/research';
+import { GLOSSARY } from '../lib/plain';
 
 /** Small shared pieces. No data access, no state -- labels and colours only. */
 
@@ -58,7 +61,59 @@ const REFUSED: Record<RunRefusal, string> = {
 
 export function Refusal({ code }: { code: string | undefined }) {
   if (!code || !Object.hasOwn(REFUSED, code)) return null;
-  return <p className="error">{REFUSED[code as RunRefusal]}</p>;
+  return <p className="error" role="alert">{REFUSED[code as RunRefusal]}</p>;
+}
+
+export function Glossary() {
+  return (
+    <dl className="words">
+      {GLOSSARY.map(([word, meaning]) => (
+        <div key={word}>
+          <dt>{word}</dt>
+          <dd>{meaning}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** The way back up, from the list of companies to where this page sits. */
+export function Crumbs({ trail = [], here }: { trail?: readonly [string, string][]; here: string }) {
+  return (
+    <nav className="crumbs" aria-label="Breadcrumb">
+      <ol>
+        {[['/', 'Companies'] as const, ...trail].map(([href, label]) => (
+          <li key={href}>
+            <Link href={href}>{label}</Link>
+          </li>
+        ))}
+        <li aria-current="page">{here}</li>
+      </ol>
+    </nav>
+  );
+}
+
+/** A table that slides inside its own box on a narrow screen. `wide` is for one
+ *  whose columns hold sentences and need room to stay readable. */
+export function Table({ label, wide, children }: { label: string; wide?: boolean; children: ReactNode }) {
+  return (
+    <div className={`scroll${wide ? ' wide' : ''}`} role="region" aria-label={label} tabIndex={0}>
+      <table>{children}</table>
+    </div>
+  );
+}
+
+/** A button that explains what it is about to spend before it does. */
+export function Confirm({ ask, why, children }: { ask: string; why: string; children: ReactNode }) {
+  return (
+    <details className="confirm">
+      <summary>{ask}</summary>
+      <div className="panel">
+        <p>{why}</p>
+        {children}
+      </div>
+    </details>
+  );
 }
 
 /** What went wrong, for a reader. The full error is in the server log. */

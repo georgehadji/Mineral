@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import type { FigureCode, FiscalYearView } from '@mineral/db';
+import { cash, fourQuestions, headline, trustOf, yearLabel, yearPhrase } from './plain';
+
+const figure = (value: number) => ({ value, currency: 'USD', sourceDocumentVersionId: null });
+const figures = (values: Partial<Record<FigureCode, number>>) =>
+  Object.fromEntries(Object.entries(values).map(([code, value]) => [code, figure(value)]));
+const year = (y: number, values: Partial<Record<FigureCode, number>>): FiscalYearView => ({
+  periodStart: `${y}-01-01`,
+  periodEnd: `${y}-12-31`,
+  figures: figures(values),
+});
+const balance = (values: Partial<Record<FigureCode, number>>) => ({ asOfDate: '2026-03-31', figures: figures(values) });
+
+describe('plain words', () => {
+  it('writes money and years the way people say them', () => {
+    expect(cash(224_440_000, 'USD')).toBe('$224M');
+    expect(cash(-5_000, 'USD')).toBe('-$5K');
+    expect(cash(1_234_000, 'CAD')).toBe('1.23M CAD');
+    expect(yearLabel('2025-12-31')).toBe('2025');
+    expect(yearPhrase('2025-06-30')).toBe('the year to Jun 2025');
+  });
+
+  it('answers the four questions from the newest figures', () => {
+    const years = [
+      year(2024, { revenue: 200e6, net_income: 10e6, operating_cash_flow: 5e6 }),
+      year(2025, { revenue: 150e6, net_income: -20e6, operating_cash_flow: -3e6 }),
+    ];
+    const answers = fourQuestions(years, balance({ cash_and_equivalents: 50e6, total_debt: 80e6 }));
+    expect(answers.map((a) => a.answer)).toEqual(['Yes', 'No', 'No', 'Not in full']);
+    expect(answers[0]!.detail).toContain('down from $200M');
+    expect(answers[1]!.detail).toContain('lost $20M after all costs in 2025. The year before it made $10M');
+  });
+
+  it('calls a missing figure missing, never zero', () => {
+    const answers = fourQuestions([year(2025, { net_income: -1e6 })], balance({ cash_and_equivalents: 5e6 }));
+    expect(answers[0]!.answer).toBe('Not on record');
+    expect(answers[3]!.answer).toBe('Debt not on record');
+    expect(fourQuestions([], null).every((a) => a.tone === 'none')).toBe(true);
+    expect(headline('sales', [year(2025, { net_income: 1 })])).toBeNull();
+  });
+
+  it('does not call an older year "the year before" when one is missing', () => {
+    const answers = fourQuestions([year(2023, { revenue: 9e6 }), year(2024, {}), year(2025, { revenue: 10e6 })], null);
+    expect(answers[0]!.detail).not.toContain('year before');
+  });
+
+  it('heads each chart with what it shows', () => {
+    const years = [
+      year(2024, { revenue: 1e6, net_income: 1e6, operating_cash_flow: 9e6, capital_expenditure: 4e6 }),
+      year(2025, { revenue: 2e6, net_income: -1e6, operating_cash_flow: 3e6, capital_expenditure: 4e6 }),
+    ];
+    expect(headline('sales', years)).toBe('Sales went up: $1M in 2024, $2M in 2025');
+    expect(headline('profit', years)).toBe('It made a profit in 1 of 2 years');
+    expect(headline('building', years)).toContain('cost more than the business brought in');
+    expect(headline('building', years.slice(0, 1))).toContain('paid for its own');
+    expect(headline('building', [year(2025, { operating_cash_flow: -2e6 })])).toBe('In 2025 the business used up $2M of cash');
+  });
+
+  it('treats a failed check as failed and a new status as not known', () => {
+    expect(trustOf('UNSUPPORTED').key).toBe('failed');
+    expect(trustOf('SOMETHING_NEW').key).toBe('unknown');
+  });
+});

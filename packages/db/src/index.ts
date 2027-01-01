@@ -146,3 +146,12 @@ export {
   type ValuationView,
   type WhatChanged,
 } from './read-repository.ts';
+export {
+  companyOverview,
+  type BalanceView,
+  type CompanyOverview,
+  type FigureCode,
+  type FigureView,
+  type FindingView,
+  type FiscalYearView,
+} from './overview-repository.ts';

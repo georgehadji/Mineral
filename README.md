@@ -11,7 +11,7 @@ Evidence before prose. Deterministic calculations before LLM conclusions. Versio
 | `docs/spec/` | Frozen product and architecture spec (brief, rules, original schema draft, domain types, events, recipe) |
 | `docs/architecture/` | Architecture understanding report and layout decisions |
 | `docs/domain/` | Domain semantics (time axes, epistemic status, source tiers) |
-| `apps/web/` | Next.js app: company page, evidence drill-down, run trigger, Better Auth |
+| `apps/web/` | Next.js app: plain-language company page with charts, evidence drill-down, run trigger, Better Auth |
 | `packages/domain/` | Canonical TypeScript types, no runtime dependencies |
 | `packages/events/` | Versioned event envelope and payload contracts |
 | `packages/schemas/` | Zod mirrors, parsed at every trust boundary |
@@ -43,7 +43,7 @@ hermetic. They never read `DATABASE_URL`: they delete what they plant by
 company, and the companies are real members of the universe, so they refuse any
 database whose name does not end in `_test`. `pnpm test:db` rebuilds that
 database from the migrations and seeds.
-Verified locally: 427 tests with a database, and 99 Python tests.
+Verified locally: 438 tests with a database, and 99 Python tests.
 
 Configuration lives in `.env`, which Git ignores. Copy the example and fill
 in what you have:

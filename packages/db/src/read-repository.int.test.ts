@@ -25,6 +25,7 @@ import {
   documentPage,
   runStatus,
 } from './read-repository.ts';
+import { companyOverview } from './overview-repository.ts';
 
 const url = process.env.DATABASE_URL;
 
@@ -407,6 +408,46 @@ describe.skipIf(!url)('web read models', () => {
     if (!pool) return;
     await purge();
     await pool.end();
+  });
+
+  it('draws the overview from stored figures and the findings of the thesis run', async () => {
+    await inTransaction(pool, async (client) => {
+      const definitions = await ensureFactDefinitions(client, [
+        { code: 'revenue', name: 'Revenue', valueType: 'numeric', canonicalUnit: 'USD' },
+        { code: 'total_assets', name: 'Total assets', valueType: 'numeric', canonicalUnit: 'USD' },
+      ]);
+      for (const [code, period, value] of [
+        ['revenue', { periodStart: '2025-01-01', periodEnd: '2025-12-31' }, 1_500_000],
+        ['total_assets', { asOfDate: '2026-03-31' }, 9_000_000],
+      ] as const) {
+        const factId = await upsertFact(client, companyId, definitions.get(code)!, period);
+        const { rows } = await client.query<{ id: string }>(
+          `insert into evidence.fact_versions
+             (fact_id, numeric_value, unit, currency, observed_at, extraction_method,
+              source_document_version_id, known_at)
+           values ($1, $2::numeric, 'USD', 'USD', now(), 'xbrl', $3, '2026-07-01')
+           returning id`,
+          [factId, String(value), documentVersionId],
+        );
+        await client.query(`select evidence.promote_fact_version($1, 'system')`, [rows[0]!.id]);
+      }
+    });
+    const page = await companyPage(pool, companyId);
+    const overview = await companyOverview(pool, companyId, page!.thesis!.researchRunId);
+
+    expect(overview.years).toHaveLength(1);
+    expect(overview.years[0]!.figures.revenue).toEqual({
+      value: 1_500_000,
+      currency: 'USD',
+      sourceDocumentVersionId: documentVersionId,
+    });
+    expect(overview.balance!.asOfDate).toBe('2026-03-31');
+    expect(overview.stages.map((stage) => stage.code)).toContain('mining');
+    expect(overview.findings.length).toBe(page!.evidence.claims);
+    expect(overview.findings.some((finding) => finding.moduleCode === 'company_profile')).toBe(true);
+
+    const unread = await companyOverview(pool, companyId, null);
+    expect(unread.findings).toEqual([]);
   });
 
   it('lists companies with the verdict of their latest thesis', async () => {
